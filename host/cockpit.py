@@ -170,7 +170,8 @@ def app_title(process_name: str) -> str:
     return (stem[:1].upper() + stem[1:])[:15]
 
 
-def read_mixer(pinned: list | None = None, mic: bool = True, remote: dict | None = None) -> list[dict]:
+def read_mixer(pinned: list | None = None, mic: bool = True, remote: dict | None = None,
+               sonos: dict | None = None) -> list[dict]:
     """The default speaker, up to three programs and the microphone. Raises OSError without audio.
 
     `pinned` names the programs to show (those that have a sound session right now); without it the programs that
@@ -179,6 +180,9 @@ def read_mixer(pinned: list | None = None, mic: bool = True, remote: dict | None
     faders = system_audio.read_mixer(pinned, mic)
     import remote_devices
     extra = remote_devices.faders(remote)
+    if sonos:
+        import sonos_audio
+        extra = extra + sonos_audio.faders(sonos)
     return fit_faders(faders, extra) if extra else faders
 
 

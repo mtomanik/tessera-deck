@@ -1,0 +1,13 @@
+{
+  "id": "sonos",
+  "name": "Sonos",
+  "version": "1.0.0",
+  "api": 1,
+  "command": ["python", "main.py"],
+  "permissions": ["vars", "events", "notify", "feedback"],
+  "settings": {
+    "host": {"type": "text", "label": "Sonos speaker IP (leave empty to auto-discover)", "default": ""},
+    "step": {"type": "number", "label": "Volume step (%)", "default": 5},
+    "poll_seconds": {"type": "number", "label": "Seconds between status updates", "default": 5}
+  }
+}

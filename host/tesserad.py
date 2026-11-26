@@ -36,6 +36,7 @@ from deck_assets import Assets
 from substitution import ENV_REFERENCE, check_web_url, expand_environment, substitute
 from pc_state import PcState
 import remote_devices
+import sonos_audio
 from system_audio import MediaReader, control_audio, control_media, read_audio
 from host_runtime import (DEFAULT_PORT, InstanceLock, SuspendableRLock, _installed_ports, candidate_ports, device_name,
                           pinned_port,
@@ -932,11 +933,15 @@ class Daemon(DisplayMixin, BackgroundMixin, PressMixin):
             if kind == 'fader':
                 if remote_devices.is_fader(job[1]):
                     remote_devices.set_volume(job[1], job[2])
+                elif sonos_audio.is_fader(job[1]):
+                    sonos_audio.set_volume(job[1], job[2])
                 else:
                     control_audio(job[1], 'volume', job[2])
             elif kind == 'mute':
                 if remote_devices.is_fader(job[1]):
                     remote_devices.toggle_mute(job[1])
+                elif sonos_audio.is_fader(job[1]):
+                    sonos_audio.toggle_mute(job[1])
                 else:
                     control_audio(job[1], 'toggle')
                 self.cockpit_at = 0.0  # show the new state on the panel at once

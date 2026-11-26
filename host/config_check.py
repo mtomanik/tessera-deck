@@ -464,8 +464,8 @@ def _check_panel(panel, pages=(), profiles=None):
     """The `panel` block: which agents, programs and readings the cockpit screens show."""
     import cockpit
     # wifi and homeassistant are the Wi-Fi beta's panel settings: kept in the file, not used by this version
-    if not isinstance(panel, dict) or set(panel) - {'agents', 'apps', 'mic', 'remote', 'stats', 'screens', 'shortcuts', 'wifi', 'homeassistant'}:
-        raise ValueError('panel may only set agents, apps, mic, remote, stats, screens and shortcuts')
+    if not isinstance(panel, dict) or set(panel) - {'agents', 'apps', 'mic', 'remote', 'sonos', 'stats', 'screens', 'shortcuts', 'wifi', 'homeassistant'}:
+        raise ValueError('panel may only set agents, apps, mic, remote, sonos, stats, screens and shortcuts')
     if any(not isinstance(panel.get(key, {}), dict) for key in ('wifi', 'homeassistant')):
         raise ValueError('panel.wifi and panel.homeassistant must be objects')
     screens = panel.get('screens', list(cockpit.SCREENS))
@@ -498,6 +498,9 @@ def _check_panel(panel, pages=(), profiles=None):
     if 'remote' in panel:
         import remote_devices
         remote_devices.check_setting(panel['remote'])
+    if 'sonos' in panel:
+        import sonos_audio
+        sonos_audio.check_setting(panel['sonos'])
     stats = panel.get('stats', [])
     if not isinstance(stats, list) or any(item not in cockpit.STAT_IDS for item in stats):
         raise ValueError('panel.stats must list readings the panel knows')

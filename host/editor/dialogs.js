@@ -883,11 +883,20 @@ function renderScreen() {
       const value = event.target.value;
       savePanel({remote: value === 'off' || value === 'first' || value === 'all' ? {mode: value} : {mode: 'device', device: value}});
     }}, ...remoteChoices.map(([value, name]) => element('option', {value, ...(value === remoteMode ? {selected: true} : {})}, name)));
+    const sonosCfg = choice.sonos || {enabled: false, host: ''};
+    const sonosOn = element('input', {type: 'checkbox', 'aria-label': 'Show Sonos speakers in the mixer', onchange: event => savePanel({sonos: {enabled: event.target.checked, host: sonosCfg.host || ''}})});
+    sonosOn.checked = Boolean(sonosCfg.enabled);
+    const sonosHost = element('input', {type: 'text', value: sonosCfg.host || '', placeholder: 'Auto-discover (or IP e.g. 192.168.188.59)', 'aria-label': 'Sonos speaker IP', onchange: event => {
+      const host = event.target.value.trim();
+      if (host && !/^[A-Za-z0-9.-]{1,64}$/.test(host)) { toast('Enter a valid IP address or hostname.'); event.target.value = sonosCfg.host || ''; return; }
+      savePanel({sonos: {enabled: Boolean(sonosCfg.enabled), host}});
+    }});
     body = [...head('Mixer', 'The faders on the panel’s mixer screen, as the PC has them right now.'),
       element('div', {class: 'screen-faders'}, ...(faders.length ? faders : [text('p', 'The host has not read the sound yet.', 'hint')])),
       element('div', {class: 'screen-card'}, element('div', {}, text('strong', 'Programs'), text('small', 'Up to three. Leave empty to use the ones that are playing sound.')), apps),
       element('div', {class: 'screen-card'}, element('div', {}, text('strong', 'Microphone'), text('small', 'Include a microphone fader.')), element('label', {class: 'screen-check'}, mic, text('span', 'Show'))),
-      element('div', {class: 'screen-card'}, element('div', {}, text('strong', 'Remote devices'), text('small', 'The volume of a device paired with KDE Connect, such as a phone, as a fader. It takes a place of the programs: the panel shows five faders.')), remoteSelect) ];
+      element('div', {class: 'screen-card'}, element('div', {}, text('strong', 'Remote devices'), text('small', 'The volume of a device paired with KDE Connect, such as a phone, as a fader. It takes a place of the programs: the panel shows five faders.')), remoteSelect),
+      element('div', {class: 'screen-card'}, element('div', {}, text('strong', 'Sonos speakers'), text('small', 'Control Sonos / IKEA SYMFONISK speakers over local Wi-Fi (useful for Spotify Connect).')), element('div', {}, element('label', {class: 'screen-check'}, sonosOn, text('span', 'Show')), sonosHost)) ];
   } else {
     const stats = dashboard.stats || {};
     // The panel shows the first `most` of the list in screen order (cockpit.stats_payload), so only those are ticked.

@@ -1419,6 +1419,90 @@
       ]
     },
     {
+      "group": "Sonos",
+      "name": "Sonos Vol +",
+      "icon": "lc:e1ac",
+      "color": "#FFA726",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "volume-up",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "group": "Sonos",
+      "name": "Sonos Vol -",
+      "icon": "lc:e1aa",
+      "color": "#FFA726",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "volume-down",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "group": "Sonos",
+      "name": "Sonos Mute",
+      "icon": "lc:e1ab",
+      "color": "#FFA726",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "mute",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "group": "Sonos",
+      "name": "Sonos Play / Pause",
+      "icon": "play",
+      "color": "#1DB954",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "play-pause",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "group": "Sonos",
+      "name": "Sonos Next",
+      "icon": "next",
+      "color": "#1DB954",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "next",
+          "args": {}
+        }
+      ]
+    },
+    {
+      "group": "Sonos",
+      "name": "Sonos Previous",
+      "icon": "prev",
+      "color": "#1DB954",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "previous",
+          "args": {}
+        }
+      ]
+    },
+    {
       "group": "Windows",
       "name": "Clipboard history",
       "icon": "list",
