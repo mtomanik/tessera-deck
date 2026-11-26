@@ -194,9 +194,41 @@ class SonosAudioTests(unittest.TestCase):
         with patch.object(mod, 'call_api'), \
                 patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': ''}), \
                 patch.object(mod, 'play_favorite', return_value={'title': 'Europa 2', 'uri': 'u', 'res_md': ''}) as pf:
-            spk, st = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-favorite', 'args': {'name': 'Europa 2'}, 'button': 16}, ('192.168.188.59', 'Office'))
-        pf.assert_called_once()
+            spk, st = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-favorite', 'args': {'name': 'Europa 2', 'fallback_url': 'https://s/fb.mp3'}, 'button': 16}, ('192.168.188.59', 'Office'))
+        pf.assert_called_once_with('192.168.188.59', name='Europa 2', uri='', res_md='', fallback_url='https://s/fb.mp3')
         self.assertEqual((spk, st['title'], st['state']), (('192.168.188.59', 'Office'), 'Europa 2', 'PLAYING'))
+
+        # Deprecated TuneIn (sid=333) must lose to Sonos Radio (sid=303), and HTTP 500 falls through cleanly.
+        mixed_favs = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/">'
+            '<item><dc:title>Rtvs radio fm</dc:title>'
+            '<res>x-sonosapi-stream:s20225?sid=333&amp;flags=8232&amp;sn=3</res>'
+            '<r:resMD>&lt;DIDL&gt;old&lt;/DIDL&gt;</r:resMD>'
+            '<r:description>TuneIn (New) Station</r:description></item>'
+            '<item><dc:title>Radio_FM</dc:title>'
+            '<res>x-sonosapi-stream:tunein%3a200389?sid=303&amp;flags=8232&amp;sn=1</res>'
+            '<r:resMD>&lt;DIDL&gt;new&lt;/DIDL&gt;</r:resMD>'
+            '<r:description>Sonos Radio Station</r:description></item>'
+            '</DIDL-Lite>'
+        )
+        browse_mixed = ET.fromstring(f'<r><Result>{sonos_audio.xml_escape(mixed_favs)}</Result></r>')
+        with patch.object(sonos_audio, '_soap', side_effect=[browse_mixed, ET.Element('ok'), ET.Element('ok')]) as soap:
+            picked = sonos_audio.play_favorite('192.168.188.59', name='radio')
+        self.assertEqual(picked['title'], 'Radio_FM')
+        self.assertIn('sid=303', soap.call_args_list[1].args[4])
+
+        # If all favorites fail with HTTP 500, fall back to direct Icecast/MP3 stream.
+        with patch.object(sonos_audio, '_soap', side_effect=[
+            browse_mixed,
+            OSError('Sonos HTTP 500'),
+            OSError('Sonos HTTP 500'),
+            ET.Element('ok'),
+            ET.Element('ok'),
+        ]) as soap:
+            fb = sonos_audio.play_favorite('192.168.188.59', name='Radio_FM', fallback_url='https://icecast.stv.livebox.sk/fm_128.mp3')
+        self.assertEqual(fb['uri'], 'https://icecast.stv.livebox.sk/fm_128.mp3')
+        self.assertIn('x-rincon-mp3radio://icecast.stv.livebox.sk/fm_128.mp3', soap.call_args_list[3].args[4])
 
         with patch.object(mod, 'call_api'), \
                 patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': ''}), \

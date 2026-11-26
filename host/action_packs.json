@@ -1513,7 +1513,8 @@
           "plugin": "sonos",
           "command": "play-favorite",
           "args": {
-            "name": "Rtvs radio fm"
+            "name": "Radio_FM",
+            "fallback_url": "https://icecast.stv.livebox.sk/fm_128.mp3"
           }
         }
       ]
@@ -1531,6 +1532,125 @@
           "args": {
             "url": "https://icecast.stv.livebox.sk/fm_128.mp3",
             "title": "Radio_FM"
+          }
+        }
+      ]
+    },
+    {
+      "group": "Home Assistant",
+      "name": "HA Toggle light",
+      "icon": "lc:e1c2",
+      "color": "#FFB74D",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "home-assistant",
+          "command": "toggle",
+          "args": {
+            "entity": "light.obyvacka"
+          }
+        }
+      ]
+    },
+    {
+      "group": "Home Assistant",
+      "name": "HA Brightness +20%",
+      "icon": "lc:e178",
+      "color": "#FFB74D",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "home-assistant",
+          "command": "brightness-up",
+          "args": {
+            "entity": "light.obyvacka",
+            "step": 20
+          }
+        }
+      ]
+    },
+    {
+      "group": "Home Assistant",
+      "name": "HA Brightness -20%",
+      "icon": "lc:e299",
+      "color": "#FFB74D",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "home-assistant",
+          "command": "brightness-down",
+          "args": {
+            "entity": "light.obyvacka",
+            "step": 20
+          }
+        }
+      ]
+    },
+    {
+      "group": "Home Assistant",
+      "name": "HA Full brightness",
+      "icon": "lc:e1c2",
+      "color": "#FFB74D",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "home-assistant",
+          "command": "set-brightness",
+          "args": {
+            "entity": "light.obyvacka",
+            "level": 100
+          }
+        }
+      ]
+    },
+    {
+      "group": "Home Assistant",
+      "name": "HA Warm dim (35%)",
+      "icon": "lc:e0d2",
+      "color": "#FFB74D",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "home-assistant",
+          "command": "set-brightness",
+          "args": {
+            "entity": "light.obyvacka",
+            "level": 35,
+            "color_temp_kelvin": 2700
+          }
+        }
+      ]
+    },
+    {
+      "group": "Home Assistant",
+      "name": "HA Run scene",
+      "icon": "lc:e412",
+      "color": "#FFB74D",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "home-assistant",
+          "command": "call",
+          "args": {
+            "service": "scene.turn_on",
+            "entity": "scene.vecer"
+          }
+        }
+      ]
+    },
+    {
+      "group": "Home Assistant",
+      "name": "HA All lights off",
+      "icon": "lc:e140",
+      "color": "#FF5252",
+      "confirm": true,
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "home-assistant",
+          "command": "turn-off",
+          "args": {
+            "entity": "light.all_lights"
           }
         }
       ]

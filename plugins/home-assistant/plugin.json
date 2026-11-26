@@ -1,10 +1,11 @@
 {
   "id": "home-assistant",
   "name": "Home Assistant",
+  "description": "Control Home Assistant lights, IKEA TRADFRI devices, scenes and brightness over local LAN",
   "version": "1.0.0",
   "api": 1,
   "command": ["python", "main.py"],
-  "permissions": ["vars", "events"],
+  "permissions": ["vars", "events", "feedback"],
   "settings": {
     "url": {"type": "text", "label": "Home Assistant address, for example http://homeassistant.local:8123", "default": "http://homeassistant.local:8123"},
     "token": {"type": "text", "label": "Long-lived access token (your profile in Home Assistant, Security tab)", "default": ""},

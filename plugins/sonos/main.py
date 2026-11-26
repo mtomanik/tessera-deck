@@ -264,7 +264,7 @@ def browse_favorites(ip: str, count: int = 50) -> list[dict]:
     for item in didl:
         if _local_tag(item.tag) != 'item':
             continue
-        title = uri = res_md = ''
+        title = uri = res_md = description = ''
         for child in item:
             tag = _local_tag(child.tag)
             text = (child.text or '').strip()
@@ -274,38 +274,69 @@ def browse_favorites(ip: str, count: int = 50) -> list[dict]:
                 uri = text
             elif tag == 'resMD' and not res_md:
                 res_md = text
+            elif tag == 'description' and not description:
+                description = text
         if uri:
-            items.append({'title': title, 'uri': uri, 'res_md': res_md})
+            items.append({'title': title, 'uri': uri, 'res_md': res_md, 'description': description})
     return items
 
 
-def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '') -> dict:
-    matched = {'title': name, 'uri': uri, 'res_md': res_md}
-    if not uri:
+def _favorite_priority(item: dict) -> tuple[int, int, int]:
+    uri = (item.get('uri') or '').lower()
+    desc = (item.get('description') or '').lower()
+    is_deprecated_tunein = 1 if ('sid=333' in uri or 'tunein (new)' in desc) else 0
+    is_sonos_radio = 0 if ('sid=303' in uri or 'sonos radio' in desc) else 1
+    missing_md = 0 if item.get('res_md') else 1
+    return (is_deprecated_tunein, is_sonos_radio, missing_md)
+
+
+def _favorite_candidates(favorites: list[dict], needle: str) -> list[dict]:
+    exact = sorted((f for f in favorites if f['title'].strip().casefold() == needle), key=_favorite_priority)
+    partial = sorted(
+        (f for f in favorites if needle in f['title'].casefold() and f['title'].strip().casefold() != needle),
+        key=_favorite_priority,
+    )
+    candidates = []
+    seen_uris = set()
+    for item in exact + partial:
+        uri = item.get('uri') or ''
+        if uri and uri not in seen_uris:
+            seen_uris.add(uri)
+            candidates.append(item)
+    return candidates
+
+
+def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '', fallback_url: str = '') -> dict:
+    if uri:
+        candidates = [{'title': name or 'Sonos Favorite', 'uri': uri, 'res_md': res_md}]
+    else:
         needle = (name or '').strip().casefold()
         if not needle:
+            if fallback_url:
+                play_radio(ip, fallback_url, title=name or 'Online Radio')
+                return {'title': name or 'Online Radio', 'uri': fallback_url, 'res_md': ''}
             raise ValueError('play-favorite requires name or uri')
-        favorites = browse_favorites(ip)
-        exact = [f for f in favorites if f['title'].strip().casefold() == needle]
-        if exact:
-            exact.sort(key=lambda f: not f['res_md'])
-            matched = exact[0]
-        else:
-            partial = [f for f in favorites if needle in f['title'].casefold()]
-            if not partial:
-                raise OSError(f'Sonos favorite not found: {name}')
-            partial.sort(key=lambda f: not f['res_md'])
-            matched = partial[0]
-    body = (
-        '<InstanceID>0</InstanceID>'
-        f'<CurrentURI>{xml_escape(matched["uri"])}</CurrentURI>'
-        f'<CurrentURIMetaData>{xml_escape(matched.get("res_md") or "")}</CurrentURIMetaData>'
-    )
-    _soap(ip, '/MediaRenderer/AVTransport/Control',
-          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
-    _soap(ip, '/MediaRenderer/AVTransport/Control',
-          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
-    return matched
+        candidates = _favorite_candidates(browse_favorites(ip), needle)
+
+    last_err: Exception | None = None
+    for candidate in candidates:
+        body = (
+            '<InstanceID>0</InstanceID>'
+            f'<CurrentURI>{xml_escape(candidate["uri"])}</CurrentURI>'
+            f'<CurrentURIMetaData>{xml_escape(candidate.get("res_md") or "")}</CurrentURIMetaData>'
+        )
+        try:
+            _soap(ip, '/MediaRenderer/AVTransport/Control',
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+            _soap(ip, '/MediaRenderer/AVTransport/Control',
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+            return candidate
+        except (OSError, urllib.error.URLError) as exc:
+            last_err = exc
+    if fallback_url:
+        play_radio(ip, fallback_url, title=name or 'Online Radio')
+        return {'title': name or 'Online Radio', 'uri': fallback_url, 'res_md': ''}
+    raise last_err or OSError(f'Sonos favorite not found: {name}')
 
 
 def play_radio(ip: str, url: str, title: str = 'Online Radio') -> None:
@@ -392,6 +423,7 @@ def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: 
                 name=str(args.get('name') or ''),
                 uri=str(args.get('uri') or ''),
                 res_md=str(args.get('res_md') or ''),
+                fallback_url=str(args.get('fallback_url') or ''),
             )
             status['state'] = 'PLAYING'
             status['title'] = matched.get('title') or str(args.get('name') or '')
