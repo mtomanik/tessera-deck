@@ -333,6 +333,12 @@ class EditorTests(unittest.TestCase):
         self.assertEqual(len(meetings['profile']['pages']['main']), 18)
         zcode = next(template for template in catalog['templates'] if template['name'] == 'ZCode')
         self.assertEqual(zcode['profile']['match'], ['zcode.exe'])
+        agy = next(template for template in catalog['templates'] if template['name'] == 'Antigravity IDE')
+        self.assertEqual(len(agy['profile']['pages']['main']), 17)
+        self.assertEqual(agy['profile']['pinned'][0]['id'], 18)
+        self.assertEqual(agy['profile']['pinned'][0]['hold_actions'], [{'type': 'profile_lock'}])
+        self.assertEqual(agy['profile']['pages']['main'][0]['icon'], 'app')
+        self.assertEqual(agy['profile']['pages']['main'][10]['icon'], 'app')
 
     def test_installed_program_inventory_is_available_after_login(self):
         self.login()

@@ -1207,32 +1207,36 @@
     {
       "group": "Antigravity",
       "name": "Open Antigravity IDE",
-      "icon": "play",
-      "color": "#58E09B",
+      "icon": "app",
+      "color": "#3C84FC",
       "actions": [
         {
-          "type": "shell",
-          "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\Antigravity IDE\\Antigravity IDE.exe\""
+          "type": "open",
+          "target": "%LOCALAPPDATA%\\Programs\\Antigravity IDE\\Antigravity IDE.exe",
+          "process": "Antigravity IDE.exe",
+          "reuse": true
         }
       ]
     },
     {
       "group": "Antigravity",
       "name": "Open Antigravity App",
-      "icon": "play",
-      "color": "#58E09B",
+      "icon": "app",
+      "color": "#3C84FC",
       "actions": [
         {
-          "type": "shell",
-          "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe\""
+          "type": "open",
+          "target": "%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe",
+          "process": "Antigravity.exe",
+          "reuse": true
         }
       ]
     },
     {
       "group": "Antigravity",
       "name": "Start Antigravity CLI",
-      "icon": "play",
-      "color": "#58E09B",
+      "icon": "lc:e20a",
+      "color": "#3C9CE4",
       "actions": [
         {
           "type": "shell",
@@ -1243,8 +1247,8 @@
     {
       "group": "Antigravity",
       "name": "Inline command",
-      "icon": "bolt",
-      "color": "#58E09B",
+      "icon": "lc:e357",
+      "color": "#6C84E4",
       "actions": [
         {
           "type": "hotkey",
@@ -1255,8 +1259,8 @@
     {
       "group": "Antigravity",
       "name": "Agent sidebar",
-      "icon": "settings",
-      "color": "#58E09B",
+      "icon": "lc:e412",
+      "color": "#3C84FC",
       "actions": [
         {
           "type": "hotkey",
@@ -1267,8 +1271,8 @@
     {
       "group": "Antigravity",
       "name": "Command palette",
-      "icon": "search",
-      "color": "#58E09B",
+      "icon": "lc:e09a",
+      "color": "#3C9CE4",
       "actions": [
         {
           "type": "hotkey",
@@ -1279,8 +1283,8 @@
     {
       "group": "Antigravity",
       "name": "Quick open file",
-      "icon": "search",
-      "color": "#58E09B",
+      "icon": "lc:e0cb",
+      "color": "#3C9CE4",
       "actions": [
         {
           "type": "hotkey",
@@ -1291,8 +1295,8 @@
     {
       "group": "Antigravity",
       "name": "Toggle terminal",
-      "icon": "list",
-      "color": "#58E09B",
+      "icon": "lc:e181",
+      "color": "#549CFC",
       "actions": [
         {
           "type": "hotkey",
@@ -1303,8 +1307,8 @@
     {
       "group": "Antigravity",
       "name": "Accept suggestion",
-      "icon": "ok",
-      "color": "#58E09B",
+      "icon": "lc:e226",
+      "color": "#54B49C",
       "actions": [
         {
           "type": "hotkey",
@@ -1315,8 +1319,8 @@
     {
       "group": "Antigravity",
       "name": "Cancel or stop",
-      "icon": "stop",
-      "color": "#FF7070",
+      "icon": "lc:e083",
+      "color": "#E46C54",
       "actions": [
         {
           "type": "hotkey",
@@ -1327,8 +1331,8 @@
     {
       "group": "Antigravity",
       "name": "Save file",
-      "icon": "ok",
-      "color": "#58E09B",
+      "icon": "lc:e14d",
+      "color": "#54B49C",
       "actions": [
         {
           "type": "hotkey",
@@ -1338,9 +1342,73 @@
     },
     {
       "group": "Antigravity",
+      "name": "Find in files",
+      "icon": "lc:e339",
+      "color": "#3C9CE4",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+shift+f"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Source control",
+      "icon": "lc:e0e2",
+      "color": "#6C84E4",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+shift+g"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Problems",
+      "icon": "lc:e193",
+      "color": "#E46C54",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+shift+m"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Plan mode (/plan)",
+      "icon": "lc:e4c3",
+      "color": "#6C84E4",
+      "actions": [
+        {
+          "type": "text",
+          "text": "/plan "
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Compact context (/compact)",
+      "icon": "lc:e11b",
+      "color": "#549CFC",
+      "actions": [
+        {
+          "type": "text",
+          "text": "/compact"
+        },
+        {
+          "type": "hotkey",
+          "keys": "enter"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
       "name": "Antigravity status",
-      "icon": "target",
-      "color": "#58E09B",
+      "icon": "lc:e038",
+      "color": "#54B49C",
       "actions": [
         {
           "type": "plugin",
@@ -5021,25 +5089,45 @@
           "antigravity ide.exe",
           "antigravity.exe"
         ],
+        "pinned": [
+          {
+            "id": 18,
+            "label": "Home",
+            "icon": "lc:e0f5",
+            "color": "#3C84FC",
+            "actions": [
+              {
+                "type": "home"
+              }
+            ],
+            "hold_actions": [
+              {
+                "type": "profile_lock"
+              }
+            ]
+          }
+        ],
         "pages": {
           "main": [
             {
               "id": 1,
               "label": "Agy $(agent:antigravity)",
-              "icon": "play",
-              "color": "#58E09B",
+              "icon": "app",
+              "color": "#3C84FC",
               "actions": [
                 {
-                  "type": "shell",
-                  "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\Antigravity IDE\\Antigravity IDE.exe\""
+                  "type": "open",
+                  "target": "%LOCALAPPDATA%\\Programs\\Antigravity IDE\\Antigravity IDE.exe",
+                  "process": "Antigravity IDE.exe",
+                  "reuse": true
                 }
               ]
             },
             {
               "id": 2,
               "label": "Agent chat",
-              "icon": "settings",
-              "color": "#58E09B",
+              "icon": "lc:e412",
+              "color": "#3C84FC",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5050,8 +5138,8 @@
             {
               "id": 3,
               "label": "Inline cmd",
-              "icon": "bolt",
-              "color": "#58E09B",
+              "icon": "lc:e357",
+              "color": "#6C84E4",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5062,8 +5150,8 @@
             {
               "id": 4,
               "label": "Palette",
-              "icon": "search",
-              "color": "#58E09B",
+              "icon": "lc:e09a",
+              "color": "#3C9CE4",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5074,8 +5162,8 @@
             {
               "id": 5,
               "label": "Quick open",
-              "icon": "search",
-              "color": "#58E09B",
+              "icon": "lc:e0cb",
+              "color": "#3C9CE4",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5086,8 +5174,8 @@
             {
               "id": 6,
               "label": "Terminal",
-              "icon": "list",
-              "color": "#58E09B",
+              "icon": "lc:e181",
+              "color": "#549CFC",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5098,8 +5186,8 @@
             {
               "id": 7,
               "label": "Accept Tab",
-              "icon": "ok",
-              "color": "#58E09B",
+              "icon": "lc:e226",
+              "color": "#54B49C",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5110,8 +5198,8 @@
             {
               "id": 8,
               "label": "Save",
-              "icon": "ok",
-              "color": "#58E09B",
+              "icon": "lc:e14d",
+              "color": "#54B49C",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5122,8 +5210,8 @@
             {
               "id": 9,
               "label": "Stop / Esc",
-              "icon": "stop",
-              "color": "#FF7070",
+              "icon": "lc:e083",
+              "color": "#E46C54",
               "actions": [
                 {
                   "type": "hotkey",
@@ -5134,8 +5222,8 @@
             {
               "id": 10,
               "label": "Agy CLI",
-              "icon": "play",
-              "color": "#58E09B",
+              "icon": "lc:e20a",
+              "color": "#3C9CE4",
               "actions": [
                 {
                   "type": "shell",
@@ -5146,26 +5234,92 @@
             {
               "id": 11,
               "label": "Agy App",
-              "icon": "play",
-              "color": "#58E09B",
+              "icon": "app",
+              "color": "#3C84FC",
               "actions": [
                 {
-                  "type": "shell",
-                  "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe\""
+                  "type": "open",
+                  "target": "%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe",
+                  "process": "Antigravity.exe",
+                  "reuse": true
                 }
               ]
             },
             {
               "id": 12,
-              "label": "Status",
-              "icon": "target",
-              "color": "#58E09B",
+              "label": "$(var:antigravity.surface) $(var:antigravity.status)",
+              "icon": "lc:e038",
+              "color": "#54B49C",
               "actions": [
                 {
                   "type": "plugin",
                   "plugin": "antigravity",
                   "command": "status-notify",
                   "args": {}
+                }
+              ]
+            },
+            {
+              "id": 13,
+              "label": "Find all",
+              "icon": "lc:e339",
+              "color": "#3C9CE4",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+shift+f"
+                }
+              ]
+            },
+            {
+              "id": 14,
+              "label": "Git",
+              "icon": "lc:e0e2",
+              "color": "#6C84E4",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+shift+g"
+                }
+              ]
+            },
+            {
+              "id": 15,
+              "label": "Problems",
+              "icon": "lc:e193",
+              "color": "#E46C54",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+shift+m"
+                }
+              ]
+            },
+            {
+              "id": 16,
+              "label": "/plan",
+              "icon": "lc:e4c3",
+              "color": "#6C84E4",
+              "actions": [
+                {
+                  "type": "text",
+                  "text": "/plan "
+                }
+              ]
+            },
+            {
+              "id": 17,
+              "label": "/compact",
+              "icon": "lc:e11b",
+              "color": "#549CFC",
+              "actions": [
+                {
+                  "type": "text",
+                  "text": "/compact"
+                },
+                {
+                  "type": "hotkey",
+                  "keys": "enter"
                 }
               ]
             }
