@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 
 FADER_PREFIX = 'sonos:'
 COLOR = '#FFA726'
@@ -21,10 +22,26 @@ TIMEOUT = 1.5
 DISCOVERY_TTL = 60.0
 HOST_PATTERN = re.compile(r'^[A-Za-z0-9.-]{1,64}$')
 MAX_LINE = 1100
+LIVE_KINDS = ('sonos_media', 'sonos_volume', 'sonos_transport')
+STREAM_SCHEMES = ('http://', 'https://', 'x-rincon-mp3radio://', 'aac://')
+EMPTY_STATE = {
+    'sonos:room': '',
+    'sonos:title': '',
+    'sonos:artist': '',
+    'sonos:source': '',
+    'sonos:volume': None,
+    'sonos_muted': False,
+    'sonos_playing': False,
+    'sonos_state': '',
+    'sonos_position': 0.0,
+    'sonos_duration': 0.0,
+    'sonos_art': '',
+}
 
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 _cache: dict[str, tuple[float, list[dict]]] = {}
+_usage: tuple = (None, False)
 
 
 def check_setting(setting) -> None:
@@ -281,3 +298,292 @@ def transport(ip: str, action: str) -> None:
     _soap(ip, '/MediaRenderer/AVTransport/Control',
           'urn:schemas-upnp-org:service:AVTransport:1',
           action, f'<InstanceID>0</InstanceID>{extra}')
+
+
+def parse_duration(text: str) -> float:
+    """Parse UPnP H:MM:SS or MM:SS duration text into seconds."""
+    raw = (text or '').strip()
+    if not raw or raw.upper() == 'NOT_IMPLEMENTED':
+        return 0.0
+    parts = raw.split(':')
+    if len(parts) not in (2, 3):
+        return 0.0
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError:
+        return 0.0
+    if len(nums) == 2:
+        mins, secs = nums
+        hours = 0.0
+    else:
+        hours, mins, secs = nums
+    total = hours * 3600 + mins * 60 + secs
+    return total if total > 0 else 0.0
+
+
+def _local_tag(tag: str) -> str:
+    return tag.rsplit('}', 1)[-1]
+
+
+def parse_didl(xml_text: str) -> dict:
+    """Extract track/station fields from DIDL-Lite XML."""
+    text = (xml_text or '').strip()
+    if not text or text.upper() == 'NOT_IMPLEMENTED':
+        return {}
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return {}
+    fields = {'title': '', 'artist': '', 'album': '', 'album_art': '', 'stream_content': ''}
+    mapping = {
+        'title': 'title',
+        'creator': 'artist',
+        'album': 'album',
+        'albumArtURI': 'album_art',
+        'streamContent': 'stream_content',
+    }
+    for elem in root.iter():
+        key = mapping.get(_local_tag(elem.tag))
+        if key and not fields[key] and elem.text:
+            fields[key] = elem.text.strip()
+    return fields
+
+
+def _normalize_art(ip: str, url: str) -> str:
+    raw = (url or '').strip()
+    if not raw:
+        return ''
+    if raw.startswith('/'):
+        return f'http://{ip}:{SONOS_PORT}{raw}'
+    if raw.startswith(('http://', 'https://')):
+        return raw
+    return ''
+
+
+def _clean_stream_content(text: str) -> str:
+    raw = (text or '').strip()
+    if not raw or raw.startswith(('ZPSTR_', 'TYPE=', 'BR=')):
+        return ''
+    return raw
+
+
+def read_now_playing(ip: str, room: str = '') -> dict:
+    """Read transport state, track/radio metadata, progress and volume from a Sonos coordinator."""
+    ip = _ip_of(FADER_PREFIX + ip)
+    t_root = _soap(ip, '/MediaRenderer/AVTransport/Control',
+                   'urn:schemas-upnp-org:service:AVTransport:1',
+                   'GetTransportInfo', '<InstanceID>0</InstanceID>')
+    p_root = _soap(ip, '/MediaRenderer/AVTransport/Control',
+                   'urn:schemas-upnp-org:service:AVTransport:1',
+                   'GetPositionInfo', '<InstanceID>0</InstanceID>')
+    m_root = _soap(ip, '/MediaRenderer/AVTransport/Control',
+                   'urn:schemas-upnp-org:service:AVTransport:1',
+                   'GetMediaInfo', '<InstanceID>0</InstanceID>')
+    volume, muted = read_volume(ip)
+
+    state = (_first_tag(t_root, 'CurrentTransportState') or 'STOPPED').upper()
+    position = parse_duration(_first_tag(p_root, 'RelTime') or '')
+    duration = parse_duration(_first_tag(p_root, 'TrackDuration') or '')
+    track_meta = parse_didl(_first_tag(p_root, 'TrackMetaData') or '')
+    media_meta = parse_didl(_first_tag(m_root, 'CurrentURIMetaData') or '')
+
+    source = media_meta.get('title', '')
+    stream = _clean_stream_content(track_meta.get('stream_content', ''))
+    if duration > 0:
+        title = track_meta.get('title') or source or ''
+        artist = track_meta.get('artist') or track_meta.get('album') or source
+    elif stream:
+        if ' - ' in stream:
+            left, right = stream.split(' - ', 1)
+            artist, title = left.strip(), right.strip()
+        else:
+            title = stream
+            artist = source or 'Live radio'
+    else:
+        title = source or track_meta.get('title') or ''
+        artist = track_meta.get('artist') or ('Live radio' if title else '')
+
+    album_art = _normalize_art(ip, track_meta.get('album_art') or media_meta.get('album_art') or '')
+    return {
+        'room': room,
+        'ip': ip,
+        'state': state,
+        'title': title,
+        'artist': artist,
+        'source': source,
+        'position': position,
+        'duration': duration,
+        'album_art': album_art,
+        'volume': volume,
+        'muted': muted,
+    }
+
+
+def browse_favorites(ip: str, count: int = 50) -> list[dict]:
+    """List saved Sonos Favorites (FV:2) that have a playable URI."""
+    ip = _ip_of(FADER_PREFIX + ip)
+    body = (
+        '<ObjectID>FV:2</ObjectID>'
+        '<BrowseFlag>BrowseDirectChildren</BrowseFlag>'
+        '<Filter>*</Filter>'
+        '<StartingIndex>0</StartingIndex>'
+        f'<RequestedCount>{max(1, min(100, int(count)))}</RequestedCount>'
+        '<SortCriteria></SortCriteria>'
+    )
+    root = _soap(ip, '/MediaServer/ContentDirectory/Control',
+                 'urn:schemas-upnp-org:service:ContentDirectory:1', 'Browse', body)
+    result_xml = _first_tag(root, 'Result') or ''
+    if not result_xml:
+        return []
+    didl = ET.fromstring(result_xml)
+    items: list[dict] = []
+    for item in didl:
+        if _local_tag(item.tag) != 'item':
+            continue
+        title = uri = res_md = album_art = description = ''
+        for child in item:
+            tag = _local_tag(child.tag)
+            text = (child.text or '').strip()
+            if tag == 'title' and not title:
+                title = text
+            elif tag == 'res' and not uri:
+                uri = text
+            elif tag == 'resMD' and not res_md:
+                res_md = text
+            elif tag == 'albumArtURI' and not album_art:
+                album_art = _normalize_art(ip, text)
+            elif tag == 'description' and not description:
+                description = text
+        if not uri:
+            continue
+        items.append({
+            'title': title,
+            'uri': uri,
+            'res_md': res_md,
+            'album_art': album_art,
+            'description': description,
+        })
+    return items
+
+
+def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '') -> dict:
+    """Start playback of a Sonos Favorite by title match or explicit URI/metadata."""
+    ip = _ip_of(FADER_PREFIX + ip)
+    matched = {'title': name, 'uri': uri, 'res_md': res_md, 'album_art': ''}
+    if not uri:
+        needle = (name or '').strip().casefold()
+        if not needle:
+            raise OSError('Sonos favorite name is empty')
+        favorites = browse_favorites(ip)
+        exact = [f for f in favorites if f['title'].strip().casefold() == needle]
+        if exact:
+            exact.sort(key=lambda f: not f['res_md'])
+            matched = exact[0]
+        else:
+            partial = [f for f in favorites if needle in f['title'].casefold()]
+            if not partial:
+                raise OSError(f'Sonos favorite not found: {name}')
+            partial.sort(key=lambda f: not f['res_md'])
+            matched = partial[0]
+    body = (
+        '<InstanceID>0</InstanceID>'
+        f'<CurrentURI>{xml_escape(matched["uri"])}</CurrentURI>'
+        f'<CurrentURIMetaData>{xml_escape(matched.get("res_md") or "")}</CurrentURIMetaData>'
+    )
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+    return matched
+
+
+def play_stream(ip: str, url: str, title: str = 'Online Radio') -> None:
+    """Start playback of a direct online radio stream URL on Sonos."""
+    ip = _ip_of(FADER_PREFIX + ip)
+    raw_url = (url or '').strip()
+    if not raw_url.lower().startswith(STREAM_SCHEMES):
+        raise ValueError('Sonos radio stream must start with http://, https://, x-rincon-mp3radio:// or aac://')
+    sonos_uri = raw_url
+    if raw_url.lower().startswith('https://'):
+        sonos_uri = 'x-rincon-mp3radio://' + raw_url[8:]
+    elif raw_url.lower().startswith('http://'):
+        sonos_uri = 'x-rincon-mp3radio://' + raw_url[7:]
+    safe_title = xml_escape((title or 'Online Radio').strip() or 'Online Radio')
+    didl = (
+        '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
+        'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+        '<item id="R:0/0/0" parentID="R:0/0" restricted="true">'
+        f'<dc:title>{safe_title}</dc:title>'
+        '<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>'
+        '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc>'
+        '</item></DIDL-Lite>'
+    )
+    body = (
+        '<InstanceID>0</InstanceID>'
+        f'<CurrentURI>{xml_escape(sonos_uri)}</CurrentURI>'
+        f'<CurrentURIMetaData>{xml_escape(didl)}</CurrentURIMetaData>'
+    )
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+
+
+def needs_state(config) -> bool:
+    """Whether the configuration reads Sonos live playback state, skipping polling otherwise."""
+    global _usage
+    if _usage[0] is config:
+        return _usage[1]
+    used = False
+    panel = config.get('panel') if isinstance(config, dict) else None
+    if isinstance(panel, dict) and isinstance(panel.get('sonos'), dict) and panel['sonos'].get('enabled'):
+        for profile in (config.get('profiles') or {}).values():
+            buttons = list((profile.get('pages') or {}).values()) + [profile.get('pinned') or []]
+            for page_buttons in buttons:
+                for btn in page_buttons:
+                    if not isinstance(btn, dict):
+                        continue
+                    if btn.get('live') in LIVE_KINDS or btn.get('bind') == 'sonos_playing':
+                        used = True
+                        break
+                    labels = [btn.get('label', '')] + [s.get('label', '') for s in (btn.get('states') or []) if isinstance(s, dict)]
+                    if any('$(sonos:' in str(lbl) for lbl in labels):
+                        used = True
+                        break
+                if used:
+                    break
+            if used:
+                break
+    _usage = (config, used)
+    return used
+
+
+def poll(config) -> dict:
+    """Poll Sonos coordinator playback/volume metadata when enabled and referenced by the config."""
+    if not needs_state(config):
+        return dict(EMPTY_STATE)
+    sonos_cfg = (config.get('panel') or {}).get('sonos') or {}
+    host = str(sonos_cfg.get('host') or '').strip()
+    groups = coordinators(host)
+    if not groups:
+        return dict(EMPTY_STATE)
+    coord = groups[0]
+    try:
+        info = read_now_playing(coord['ip'], coord['name'])
+    except (OSError, ValueError, ET.ParseError):
+        return dict(EMPTY_STATE)
+    return {
+        'sonos:room': info['room'],
+        'sonos:title': info['title'],
+        'sonos:artist': info['artist'],
+        'sonos:source': info['source'],
+        'sonos:volume': info['volume'],
+        'sonos_muted': info['muted'],
+        'sonos_playing': info['state'] in ('PLAYING', 'TRANSITIONING'),
+        'sonos_state': info['state'],
+        'sonos_position': info['position'],
+        'sonos_duration': info['duration'],
+        'sonos_art': info['album_art'],
+    }

@@ -1,7 +1,8 @@
 """Tessera plugin for Sonos and IKEA SYMFONISK speakers over local UPnP/SOAP.
 
-Publishes $(var:sonos.room), $(var:sonos.volume), $(var:sonos.muted) and $(var:sonos.state),
-and handles commands: volume-up, volume-down, set-volume, mute, play-pause, next and previous.
+Publishes $(var:sonos.room), $(var:sonos.volume), $(var:sonos.muted), $(var:sonos.state),
+$(var:sonos.title) and $(var:sonos.artist), and handles commands: volume-up, volume-down,
+set-volume, mute, play-pause, next, previous, play-favorite and play-radio.
 Only the Python standard library is used.
 """
 from __future__ import annotations
@@ -16,11 +17,13 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape as xml_escape
 
 MAX_FAILURES = 5
 SONOS_PORT = 1400
 TIMEOUT = 1.8
 HOST_PATTERN = re.compile(r'^[A-Za-z0-9.-]{1,64}$')
+STREAM_SCHEMES = ('http://', 'https://', 'x-rincon-mp3radio://', 'aac://')
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -65,6 +68,48 @@ def _first_tag(root: ET.Element, name: str) -> str | None:
         if elem.tag == name or elem.tag.endswith('}' + name):
             return (elem.text or '').strip()
     return None
+
+
+def _local_tag(tag: str) -> str:
+    return tag.rsplit('}', 1)[-1]
+
+
+def _parse_didl(xml_text: str) -> dict:
+    text = (xml_text or '').strip()
+    if not text or text.upper() == 'NOT_IMPLEMENTED':
+        return {}
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return {}
+    fields = {'title': '', 'artist': '', 'album': '', 'stream_content': ''}
+    mapping = {'title': 'title', 'creator': 'artist', 'album': 'album', 'streamContent': 'stream_content'}
+    for elem in root.iter():
+        key = mapping.get(_local_tag(elem.tag))
+        if key and not fields[key] and elem.text:
+            fields[key] = elem.text.strip()
+    return fields
+
+
+def _clean_stream_content(text: str) -> str:
+    raw = (text or '').strip()
+    return '' if not raw or raw.startswith(('ZPSTR_', 'TYPE=', 'BR=')) else raw
+
+
+def _parse_duration(text: str) -> float:
+    raw = (text or '').strip()
+    if not raw or raw.upper() == 'NOT_IMPLEMENTED':
+        return 0.0
+    parts = raw.split(':')
+    if len(parts) not in (2, 3):
+        return 0.0
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError:
+        return 0.0
+    hours, mins, secs = (0.0, nums[0], nums[1]) if len(nums) == 2 else nums
+    total = hours * 3600 + mins * 60 + secs
+    return total if total > 0 else 0.0
 
 
 def discover_coordinator(preferred: str = '') -> tuple[str, str] | None:
@@ -145,7 +190,35 @@ def read_status(ip: str) -> dict:
     volume = max(0, min(100, int(_first_tag(v_root, 'CurrentVolume') or 0)))
     muted = (_first_tag(m_root, 'CurrentMute') or '0') in ('1', 'true', 'True')
     state = (_first_tag(t_root, 'CurrentTransportState') or 'STOPPED').upper()
-    return {'volume': volume, 'muted': muted, 'state': state}
+    title = artist = ''
+    try:
+        p_root = _soap(ip, '/MediaRenderer/AVTransport/Control',
+                       'urn:schemas-upnp-org:service:AVTransport:1',
+                       'GetPositionInfo', '<InstanceID>0</InstanceID>')
+        m_info = _soap(ip, '/MediaRenderer/AVTransport/Control',
+                       'urn:schemas-upnp-org:service:AVTransport:1',
+                       'GetMediaInfo', '<InstanceID>0</InstanceID>')
+        duration = _parse_duration(_first_tag(p_root, 'TrackDuration') or '')
+        track_meta = _parse_didl(_first_tag(p_root, 'TrackMetaData') or '')
+        media_meta = _parse_didl(_first_tag(m_info, 'CurrentURIMetaData') or '')
+        source = media_meta.get('title', '')
+        stream = _clean_stream_content(track_meta.get('stream_content', ''))
+        if duration > 0:
+            title = track_meta.get('title') or source or ''
+            artist = track_meta.get('artist') or track_meta.get('album') or source
+        elif stream:
+            if ' - ' in stream:
+                left, right = stream.split(' - ', 1)
+                artist, title = left.strip(), right.strip()
+            else:
+                title = stream
+                artist = source or 'Live radio'
+        else:
+            title = source or track_meta.get('title') or ''
+            artist = track_meta.get('artist') or ('Live radio' if title else '')
+    except (OSError, urllib.error.URLError, ET.ParseError):
+        pass
+    return {'volume': volume, 'muted': muted, 'state': state, 'title': title, 'artist': artist}
 
 
 def set_volume(ip: str, level: int) -> None:
@@ -170,6 +243,101 @@ def set_mute(ip: str, muted: bool) -> None:
         _soap(ip, '/MediaRenderer/RenderingControl/Control',
               'urn:schemas-upnp-org:service:RenderingControl:1',
               'SetMute', f'<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>{val}</DesiredMute>')
+
+
+def browse_favorites(ip: str, count: int = 50) -> list[dict]:
+    body = (
+        '<ObjectID>FV:2</ObjectID>'
+        '<BrowseFlag>BrowseDirectChildren</BrowseFlag>'
+        '<Filter>*</Filter>'
+        '<StartingIndex>0</StartingIndex>'
+        f'<RequestedCount>{max(1, min(100, int(count)))}</RequestedCount>'
+        '<SortCriteria></SortCriteria>'
+    )
+    root = _soap(ip, '/MediaServer/ContentDirectory/Control',
+                 'urn:schemas-upnp-org:service:ContentDirectory:1', 'Browse', body)
+    result_xml = _first_tag(root, 'Result') or ''
+    if not result_xml:
+        return []
+    didl = ET.fromstring(result_xml)
+    items = []
+    for item in didl:
+        if _local_tag(item.tag) != 'item':
+            continue
+        title = uri = res_md = ''
+        for child in item:
+            tag = _local_tag(child.tag)
+            text = (child.text or '').strip()
+            if tag == 'title' and not title:
+                title = text
+            elif tag == 'res' and not uri:
+                uri = text
+            elif tag == 'resMD' and not res_md:
+                res_md = text
+        if uri:
+            items.append({'title': title, 'uri': uri, 'res_md': res_md})
+    return items
+
+
+def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '') -> dict:
+    matched = {'title': name, 'uri': uri, 'res_md': res_md}
+    if not uri:
+        needle = (name or '').strip().casefold()
+        if not needle:
+            raise ValueError('play-favorite requires name or uri')
+        favorites = browse_favorites(ip)
+        exact = [f for f in favorites if f['title'].strip().casefold() == needle]
+        if exact:
+            exact.sort(key=lambda f: not f['res_md'])
+            matched = exact[0]
+        else:
+            partial = [f for f in favorites if needle in f['title'].casefold()]
+            if not partial:
+                raise OSError(f'Sonos favorite not found: {name}')
+            partial.sort(key=lambda f: not f['res_md'])
+            matched = partial[0]
+    body = (
+        '<InstanceID>0</InstanceID>'
+        f'<CurrentURI>{xml_escape(matched["uri"])}</CurrentURI>'
+        f'<CurrentURIMetaData>{xml_escape(matched.get("res_md") or "")}</CurrentURIMetaData>'
+    )
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+    return matched
+
+
+def play_radio(ip: str, url: str, title: str = 'Online Radio') -> None:
+    raw_url = (url or '').strip()
+    if not raw_url.lower().startswith(STREAM_SCHEMES):
+        raise ValueError('play-radio url must start with http://, https://, x-rincon-mp3radio:// or aac://')
+    sonos_uri = raw_url
+    if raw_url.lower().startswith('https://'):
+        sonos_uri = 'x-rincon-mp3radio://' + raw_url[8:]
+    elif raw_url.lower().startswith('http://'):
+        sonos_uri = 'x-rincon-mp3radio://' + raw_url[7:]
+    safe_title = xml_escape((title or 'Online Radio').strip() or 'Online Radio')
+    didl = (
+        '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+        'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+        'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" '
+        'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
+        '<item id="R:0/0/0" parentID="R:0/0" restricted="true">'
+        f'<dc:title>{safe_title}</dc:title>'
+        '<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>'
+        '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc>'
+        '</item></DIDL-Lite>'
+    )
+    body = (
+        '<InstanceID>0</InstanceID>'
+        f'<CurrentURI>{xml_escape(sonos_uri)}</CurrentURI>'
+        f'<CurrentURIMetaData>{xml_escape(didl)}</CurrentURIMetaData>'
+    )
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
 
 
 def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: dict,
@@ -218,6 +386,22 @@ def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: 
             action = 'Next' if command == 'next' else 'Previous'
             _soap(ip, '/MediaRenderer/AVTransport/Control',
                   'urn:schemas-upnp-org:service:AVTransport:1', action, '<InstanceID>0</InstanceID>')
+        elif command == 'play-favorite':
+            matched = play_favorite(
+                ip,
+                name=str(args.get('name') or ''),
+                uri=str(args.get('uri') or ''),
+                res_md=str(args.get('res_md') or ''),
+            )
+            status['state'] = 'PLAYING'
+            status['title'] = matched.get('title') or str(args.get('name') or '')
+            status['artist'] = 'Live radio'
+        elif command == 'play-radio':
+            title = str(args.get('title') or 'Online Radio')
+            play_radio(ip, url=str(args.get('url') or ''), title=title)
+            status['state'] = 'PLAYING'
+            status['title'] = title
+            status['artist'] = 'Live radio'
         else:
             feedback(False)
             call_api(api, token, 'POST', '/v1/notify', {'text': f'Unknown {plugin_id} command: {command}'[:100], 'level': 'warn'})
@@ -249,6 +433,8 @@ def main() -> int:
             f'{plugin_id}.volume': str(status['volume']),
             f'{plugin_id}.muted': 'ON' if status['muted'] else 'OFF',
             f'{plugin_id}.state': status['state'],
+            f'{plugin_id}.title': str(status.get('title') or '')[:60],
+            f'{plugin_id}.artist': str(status.get('artist') or '')[:60],
         }
         if payload != last_sent:
             call_api(api, token, 'POST', '/v1/vars', {'set': payload})

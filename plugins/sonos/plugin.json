@@ -1,6 +1,7 @@
 {
   "id": "sonos",
   "name": "Sonos",
+  "description": "Control Sonos and IKEA SYMFONISK volume, transport, and online radio favorites over local LAN",
   "version": "1.0.0",
   "api": 1,
   "command": ["python", "main.py"],

@@ -13,7 +13,7 @@ from typing import Callable
 from program_name import SUFFIX
 
 POLL_SECONDS = 1.0
-FLAG_SOURCES = ('speaker_muted', 'mic_muted', 'media_playing', 'media_shuffle', 'media_repeat', 'remote_playing')
+FLAG_SOURCES = ('speaker_muted', 'mic_muted', 'media_playing', 'media_shuffle', 'media_repeat', 'remote_playing', 'sonos_playing')
 EMPTY = {'volume': None, 'speaker_muted': False, 'mic_muted': False,
          'title': '', 'artist': '', 'status': '', 'position': 0.0, 'duration': 0.0, 'shuffle': None, 'repeat': ''}
 
@@ -46,11 +46,13 @@ def check_media(action: dict) -> None:
 
 class PcState:
     def __init__(self, audio: Callable[[], dict] | None = None, media: Callable[[], dict] | None = None,
-                 interval: float = POLL_SECONDS, remote: Callable[[], dict] | None = None):
+                 interval: float = POLL_SECONDS, remote: Callable[[], dict] | None = None,
+                 sonos: Callable[[], dict] | None = None):
         import system_audio  # the readers of this system, unless the caller brings its own
         self._audio = system_audio.read_audio if audio is None else audio
         self._media = system_audio.MediaReader() if media is None else media
         self._remote = remote  # {'remote:track': ..., 'remote:artist': ..., 'remote_playing': ...} of a paired device; None: not used
+        self._sonos = sonos  # Sonos coordinator track/radio/volume state; None: not used
         self._interval = interval
         self._lock = threading.Lock()
         self._values = dict(EMPTY)
@@ -79,7 +81,12 @@ class PcState:
     def poll(self) -> None:
         """One sampling round; a failing source keeps its last value and records the error."""
         errors = []
-        for reader in (self._audio, self._media, *([self._remote] if self._remote else [])):
+        readers = [self._audio, self._media]
+        if self._remote:
+            readers.append(self._remote)
+        if self._sonos:
+            readers.append(self._sonos)
+        for reader in readers:
             try:
                 reading = reader()
             except Exception as exc:  # a changed pycaw/winrt API must not end the polling thread without a word
@@ -106,6 +113,7 @@ class PcState:
     def variables(self) -> dict[str, str]:
         values = self.snapshot()
         volume = values['volume']
+        sonos_vol = values.get('sonos:volume')
         track = ' - '.join(part for part in (values['artist'], values['title']) if part)
         return {'pc:volume': '' if volume is None else f'{volume}%',
                 'pc:speaker': 'MUTED' if values['speaker_muted'] else 'ON',
@@ -114,4 +122,9 @@ class PcState:
                 'pc:playing': values['status'],
                 'pc:shuffle': '' if values['shuffle'] is None else 'ON' if values['shuffle'] else 'OFF',
                 'pc:repeat': {'none': 'OFF', 'list': 'ALL', 'track': 'ONE'}.get(values['repeat'], ''),
-                'remote:track': values.get('remote:track', ''), 'remote:artist': values.get('remote:artist', '')}
+                'remote:track': values.get('remote:track', ''), 'remote:artist': values.get('remote:artist', ''),
+                'sonos:room': values.get('sonos:room', ''),
+                'sonos:title': values.get('sonos:title', ''),
+                'sonos:artist': values.get('sonos:artist', ''),
+                'sonos:source': values.get('sonos:source', ''),
+                'sonos:volume': '' if sonos_vol is None else f'{sonos_vol}%'}

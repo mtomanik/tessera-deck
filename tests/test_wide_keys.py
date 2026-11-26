@@ -36,6 +36,12 @@ class ValidationTests(unittest.TestCase):
     def test_a_timer_key_is_valid(self):
         deck.validate_config(page({'id': 1, 'span': 2, 'live': 'timer:pomodoro'}))
 
+    def test_sonos_live_keys_require_wide_span(self):
+        for kind in ('sonos_media', 'sonos_volume', 'sonos_transport'):
+            deck.validate_config(page({'id': 1, 'span': 2, 'live': kind}))
+            with self.assertRaises(ValueError):
+                deck.validate_config(page({'id': 1, 'span': 1, 'live': kind}))
+
 
 class ContentTests(HostCase):
     def test_a_media_key_shows_title_artist_and_progress(self):
@@ -74,6 +80,36 @@ class ContentTests(HostCase):
         daemon.profile, daemon.page = 'main', 'wide'
         entry = daemon.current_buttons()[0]
         self.assertFalse({'span', 'sub', 'progress', 'ring'} & set(entry))
+
+    def test_sonos_live_keys_show_media_volume_transport_and_cached_art(self):
+        cfg = page(
+            {'id': 1, 'span': 3, 'live': 'sonos_media', 'icon': 'lc:e122'},
+            {'id': 4, 'span': 2, 'live': 'sonos_volume', 'icon': 'lc:e1ab'},
+            {'id': 8, 'span': 2, 'live': 'sonos_transport', 'icon': 'lc:e13c'},
+        )
+        daemon = self.daemon(cfg)
+        daemon.profile, daemon.page = 'main', 'wide'
+        daemon.sonos_art_cache['https://img/cover.jpg'] = 'im:0123456789ab'
+        daemon.pc._values.update({
+            'sonos:room': 'Office',
+            'sonos:title': 'Bad Kingdom',
+            'sonos:artist': 'Moderat',
+            'sonos:source': 'Spotify',
+            'sonos:volume': 24,
+            'sonos_muted': True,
+            'sonos_playing': True,
+            'sonos_position': 60.0,
+            'sonos_duration': 240.0,
+            'sonos_art': 'https://img/cover.jpg',
+        })
+        by_id = {b['id']: b for b in daemon.current_buttons()}
+        media_btn, vol_btn, tr_btn = by_id[1], by_id[4], by_id[8]
+        self.assertEqual((media_btn['label'], media_btn['sub'], media_btn['progress'], media_btn['icon']),
+                         ('Bad Kingdom', 'Moderat · Office', 25, 'im:0123456789ab'))
+        self.assertEqual((vol_btn['label'], vol_btn['sub'], vol_btn['progress'], vol_btn['icon']),
+                         ('Muted', 'Office · Sonos', 24, 'lc:e1ac'))
+        self.assertEqual((tr_btn['label'], tr_btn['sub'], tr_btn['icon']),
+                         ('Pause', 'Playing · Office', 'lc:e12e'))
 
 
 class WidgetTests(HostCase):

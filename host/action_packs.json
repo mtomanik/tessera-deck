@@ -1503,6 +1503,39 @@
       ]
     },
     {
+      "group": "Sonos",
+      "name": "Play Sonos favorite",
+      "icon": "lc:e142",
+      "color": "#1DB954",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "play-favorite",
+          "args": {
+            "name": "Rtvs radio fm"
+          }
+        }
+      ]
+    },
+    {
+      "group": "Sonos",
+      "name": "Play online radio",
+      "icon": "lc:e142",
+      "color": "#1DB954",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "sonos",
+          "command": "play-radio",
+          "args": {
+            "url": "https://icecast.stv.livebox.sk/fm_128.mp3",
+            "title": "Radio_FM"
+          }
+        }
+      ]
+    },
+    {
       "group": "Windows",
       "name": "Clipboard history",
       "icon": "list",

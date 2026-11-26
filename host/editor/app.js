@@ -226,7 +226,7 @@ async function askTimerName(title,label,value) {
 function activeActionsOf(base) {return base.states?base.states[Math.min(editState,base.states.length-1)].actions||[]:base.actions||[];}
 function renderBind(panel,base) {
   if(!base.states)return;
-  const choices=[['','Off · a press cycles the states'],['mic_muted','Microphone muted'],['speaker_muted','Speakers muted'],['media_playing','Media playing'],['media_shuffle','Shuffle on'],['media_repeat','Repeat on'],['remote_playing','Remote device playing'],['__timer','A timer is running …']];
+  const choices=[['','Off · a press cycles the states'],['mic_muted','Microphone muted'],['speaker_muted','Speakers muted'],['media_playing','Media playing'],['media_shuffle','Shuffle on'],['media_repeat','Repeat on'],['remote_playing','Remote device playing'],['sonos_playing','Sonos playing'],['__timer','A timer is running …']];
   if(base.bind?.startsWith('timer-running:'))choices.splice(-1,0,[base.bind,`Timer “${base.bind.slice(14)}” is running`]);
   panel.append(field('Follow PC state',base.bind||'',value=>{
     if(value==='__timer')return askTimerName('Follow a timer','Name of the timer to follow','').then(name=>{if(name&&current()===base)mutate(()=>{base.bind=`timer-running:${name}`;});else renderInspector();});
@@ -905,9 +905,9 @@ function wideRows(base, row) {
           if (name && current() === base) mutate(() => { base.live = 'timer:' + name; });
           renderGrid(); renderInspector();
         });
-      } else mutate(() => { if (v === 'media' || v === 'remote_media' || WIDGETS.some(w => w.kind === v)) base.live = v; else delete base.live; });
+      } else mutate(() => { if (['media', 'remote_media', 'sonos_media', 'sonos_volume', 'sonos_transport'].includes(v) || WIDGETS.some(w => w.kind === v)) base.live = v; else delete base.live; });
       renderGrid(); renderInspector();
-    }, {values: [['', 'The key’s own title and icon'], ['media', 'The music that plays (title, artist, progress)'], ['remote_media', 'The music of a paired device (title, artist, progress)'], ['timer', 'A timer (time left, ring) …'], ...WIDGETS.map(w => [w.kind, `${w.name}: ${w.sub}`])]});
+    }, {values: [['', 'The key’s own title and icon'], ['media', 'The music that plays (title, artist, progress)'], ['remote_media', 'The music of a paired device (title, artist, progress)'], ['sonos_media', 'Sonos now playing (title, artist, art, progress)'], ['sonos_volume', 'Sonos volume bar (speaker, %)'], ['sonos_transport', 'Sonos play / pause status'], ['timer', 'A timer (time left, ring) …'], ...WIDGETS.map(w => [w.kind, `${w.name}: ${w.sub}`])]});
     shows.querySelector('span').remove(); shows.querySelector('select').setAttribute('aria-label', 'Shows');  // the row already names it
     if (!base.live) rows.push(row('Shows', shows));
     else {  // a widget key names its widget; the full list opens only on Change

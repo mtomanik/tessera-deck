@@ -294,7 +294,7 @@ def _check_gauge(gauge):
         raise ValueError('gauge.badge must be a Lucide icon like lc:e186')
 
 
-LIVE_KINDS = re.compile(r'media|remote_media|timer:[A-Za-z0-9_.-]{1,64}|' + '|'.join(widgets.WIDGETS))
+LIVE_KINDS = re.compile(r'media|remote_media|sonos_media|sonos_volume|sonos_transport|timer:[A-Za-z0-9_.-]{1,64}|' + '|'.join(widgets.WIDGETS))
 
 
 def _check_wide(button):
@@ -304,7 +304,7 @@ def _check_wide(button):
         raise ValueError('span must be 1, 2 or 3')
     live = button.get('live')
     if live is not None and (not isinstance(live, str) or not LIVE_KINDS.fullmatch(live) or span < 2):
-        raise ValueError('live must be media, remote_media, timer:NAME or a widget (' + ', '.join(widgets.WIDGETS) + '), on a key that is at least 2 slots wide')
+        raise ValueError('live must be media, remote_media, sonos_media, sonos_volume, sonos_transport, timer:NAME or a widget (' + ', '.join(widgets.WIDGETS) + '), on a key that is at least 2 slots wide')
 
 
 def _check_button(button, pages, profiles):

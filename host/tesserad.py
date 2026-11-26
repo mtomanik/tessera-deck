@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tessera action engine and sole USB owner."""
 import argparse
+import base64
 import collections
 import contextlib
 import errno
@@ -234,7 +235,11 @@ class Daemon(DisplayMixin, BackgroundMixin, PressMixin):
         self.agent_scan_at = 0.0
         self.stats = SystemStats()
         self.pc = PcState(audio=read_audio, media=MediaReader(),
-                          remote=lambda: remote_devices.poll(self.config))
+                          remote=lambda: remote_devices.poll(self.config),
+                          sonos=lambda: sonos_audio.poll(self.config))
+        self.sonos_art_lock = threading.Lock()
+        self.sonos_art_cache = {}
+        self.sonos_art_fetching = set()
         self.calendar = calendar_feed.Feed()
         self.events = EventLog()
         self.plugins = None
@@ -384,6 +389,39 @@ class Daemon(DisplayMixin, BackgroundMixin, PressMixin):
         """Icon the panel can show; 'app' and missing images come from the open action."""
         return self.assets.icon_for(button)
 
+    def resolve_sonos_art(self, url):
+        """Download and cache Sonos album/station artwork asynchronously as an imported asset id."""
+        if not url or not isinstance(url, str) or not url.startswith(('http://', 'https://')):
+            return None
+        with self.sonos_art_lock:
+            if url in self.sonos_art_cache:
+                return self.sonos_art_cache[url]
+            if url in self.sonos_art_fetching:
+                return None
+            self.sonos_art_fetching.add(url)
+
+        def _fetch():
+            art_id = None
+            try:
+                req = urllib.request.Request(url, headers={'User-Agent': 'TesseraDeck/1.0'})
+                with urllib.request.urlopen(req, timeout=3.0) as reply:
+                    raw = reply.read(2 * 1024 * 1024 + 1)
+                if raw and len(raw) <= 2 * 1024 * 1024:
+                    art_id = self.assets.import_image(base64.b64encode(raw).decode('ascii'))['id']
+            except Exception:
+                art_id = None
+            with self.sonos_art_lock:
+                self.sonos_art_fetching.discard(url)
+                if len(self.sonos_art_cache) >= 64:
+                    oldest = next(iter(self.sonos_art_cache))
+                    self.sonos_art_cache.pop(oldest, None)
+                self.sonos_art_cache[url] = art_id
+            if art_id:
+                self.enqueue(('push',))
+
+        threading.Thread(target=_fetch, name='sonos-art', daemon=True).start()
+        return None
+
     def live_content(self, live):
         """What a wide key shows: the music that plays (title, artist, how far it is) or a timer (time left, ring)."""
         if live == 'media':
@@ -399,6 +437,37 @@ class Daemon(DisplayMixin, BackgroundMixin, PressMixin):
             if remote.get('remote_duration', 0) > 0:
                 result['progress'] = max(0, min(100, round(remote.get('remote_position', 0) / remote['remote_duration'] * 100)))
             return result
+        if live == 'sonos_media':
+            s = self.pc.snapshot()
+            room = s.get('sonos:room') or 'Sonos'
+            title = s.get('sonos:title') or 'Nothing playing'
+            artist = s.get('sonos:artist') or s.get('sonos:source') or f'{room} · ready'
+            sub = f'{artist} · {room}' if room and room.lower() not in artist.lower() else artist
+            result = {'label': title[:24], 'sub': sub[:40]}
+            if s.get('sonos_duration', 0) > 0:
+                result['progress'] = max(0, min(100, round(s.get('sonos_position', 0) / s['sonos_duration'] * 100)))
+            art_id = self.resolve_sonos_art(s.get('sonos_art', ''))
+            if art_id:
+                result['icon'] = art_id
+            return result
+        if live == 'sonos_volume':
+            s = self.pc.snapshot()
+            vol = s.get('sonos:volume')
+            muted = bool(s.get('sonos_muted'))
+            room = s.get('sonos:room') or 'Sonos'
+            if vol is None:
+                return {'label': 'Sonos', 'sub': 'Connecting...', 'icon': 'lc:e1ab'}
+            return {'label': 'Muted' if muted else f'{vol}%',
+                    'sub': f'{room} · Sonos',
+                    'progress': max(0, min(100, int(vol))),
+                    'icon': 'lc:e1ac' if muted else 'lc:e1ab'}
+        if live == 'sonos_transport':
+            s = self.pc.snapshot()
+            playing = bool(s.get('sonos_playing'))
+            room = s.get('sonos:room') or 'Sonos'
+            return {'label': 'Pause' if playing else 'Play',
+                    'sub': f'Playing · {room}' if playing else f'Paused · {room}',
+                    'icon': 'lc:e12e' if playing else 'lc:e13c'}
         if isinstance(live, str) and live.startswith('timer:'):
             name = live[6:]
             timer = self.live.timers.get(name)

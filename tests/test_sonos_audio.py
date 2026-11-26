@@ -91,6 +91,120 @@ class SonosAudioTests(unittest.TestCase):
         self.assertEqual(manifest.id, 'sonos')
         self.assertEqual(manifest.permissions, frozenset({'vars', 'events', 'notify', 'feedback'}))
 
+    def test_parse_duration_and_didl_and_now_playing_spotify_and_radio(self):
+        self.assertEqual(sonos_audio.parse_duration('0:03:25'), 205.0)
+        self.assertEqual(sonos_audio.parse_duration('04:10'), 250.0)
+        self.assertEqual(sonos_audio.parse_duration('NOT_IMPLEMENTED'), 0.0)
+
+        didl_track = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+            '<item><dc:title>Midnight City</dc:title><dc:creator>M83</dc:creator>'
+            '<upnp:album>Hurry Up</upnp:album>'
+            '<upnp:albumArtURI>https://i.scdn.co/image/abc</upnp:albumArtURI></item></DIDL-Lite>'
+        )
+        t_xml = ET.fromstring('<r><CurrentTransportState>PLAYING</CurrentTransportState></r>')
+        p_xml = ET.fromstring(f'<r><RelTime>0:01:00</RelTime><TrackDuration>0:04:00</TrackDuration><TrackMetaData>{sonos_audio.xml_escape(didl_track)}</TrackMetaData></r>')
+        m_xml = ET.fromstring('<r><CurrentURIMetaData></CurrentURIMetaData></r>')
+        with patch.object(sonos_audio, '_soap', side_effect=[t_xml, p_xml, m_xml]), \
+                patch.object(sonos_audio, 'read_volume', return_value=(16, False)):
+            info = sonos_audio.read_now_playing('192.168.188.59', 'Office')
+        self.assertEqual((info['title'], info['artist'], info['position'], info['duration'], info['album_art']),
+                         ('Midnight City', 'M83', 60.0, 240.0, 'https://i.scdn.co/image/abc'))
+
+        didl_radio = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+            'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/">'
+            '<item><r:streamContent>Moderat - Bad Kingdom</r:streamContent>'
+            '<upnp:albumArtURI>/getaa?s=1&amp;u=x</upnp:albumArtURI></item></DIDL-Lite>'
+        )
+        didl_station = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<item><dc:title>Rtvs radio fm</dc:title></item></DIDL-Lite>'
+        )
+        t2 = ET.fromstring('<r><CurrentTransportState>PLAYING</CurrentTransportState></r>')
+        p2 = ET.fromstring(f'<r><RelTime>0:00:10</RelTime><TrackDuration>0:00:00</TrackDuration><TrackMetaData>{sonos_audio.xml_escape(didl_radio)}</TrackMetaData></r>')
+        m2 = ET.fromstring(f'<r><CurrentURIMetaData>{sonos_audio.xml_escape(didl_station)}</CurrentURIMetaData></r>')
+        with patch.object(sonos_audio, '_soap', side_effect=[t2, p2, m2]), \
+                patch.object(sonos_audio, 'read_volume', return_value=(12, True)):
+            radio = sonos_audio.read_now_playing('192.168.188.59', 'Office')
+        self.assertEqual((radio['title'], radio['artist'], radio['source'], radio['album_art'], radio['muted']),
+                         ('Bad Kingdom', 'Moderat', 'Rtvs radio fm', 'http://192.168.188.59:1400/getaa?s=1&u=x', True))
+
+    def test_browse_favorites_play_favorite_and_play_stream(self):
+        didl_favs = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
+            'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/">'
+            '<item><dc:title>Empty Item</dc:title></item>'
+            '<item><dc:title>Rtvs radio fm</dc:title>'
+            '<res>x-sonosapi-stream:s20225?sid=333&amp;flags=8232&amp;sn=3</res>'
+            '<upnp:albumArtURI>https://cdn.example/fm.png</upnp:albumArtURI>'
+            '<r:resMD>&lt;DIDL&gt;meta&lt;/DIDL&gt;</r:resMD>'
+            '<r:description>TuneIn Station</r:description></item>'
+            '</DIDL-Lite>'
+        )
+        browse_xml = ET.fromstring(f'<r><Result>{sonos_audio.xml_escape(didl_favs)}</Result></r>')
+        with patch.object(sonos_audio, '_soap', side_effect=[browse_xml, ET.Element('ok'), ET.Element('ok')]) as soap:
+            matched = sonos_audio.play_favorite('192.168.188.59', name='radio fm')
+        self.assertEqual(matched['title'], 'Rtvs radio fm')
+        self.assertEqual(soap.call_args_list[1].args[3], 'SetAVTransportURI')
+        self.assertIn('x-sonosapi-stream:s20225', soap.call_args_list[1].args[4])
+        self.assertEqual(soap.call_args_list[2].args[3], 'Play')
+
+        with patch.object(sonos_audio, '_soap', return_value=browse_xml):
+            with self.assertRaises(OSError):
+                sonos_audio.play_favorite('192.168.188.59', name='Nonexistent Station')
+
+        with patch.object(sonos_audio, '_soap') as soap:
+            sonos_audio.play_stream('192.168.188.59', 'https://icecast.stv.livebox.sk/fm_128.mp3', 'Radio_FM')
+        self.assertEqual(soap.call_args_list[0].args[3], 'SetAVTransportURI')
+        self.assertIn('x-rincon-mp3radio://icecast.stv.livebox.sk/fm_128.mp3', soap.call_args_list[0].args[4])
+        self.assertIn('Radio_FM', soap.call_args_list[0].args[4])
+        self.assertEqual(soap.call_args_list[1].args[3], 'Play')
+
+        with self.assertRaises(ValueError):
+            sonos_audio.play_stream('192.168.188.59', 'file:///bad.mp3', 'Bad')
+
+    def test_needs_state_and_poll_and_plugin_commands(self):
+        cfg = json.loads((ROOT / 'host/profiles.default.json').read_text(encoding='utf-8'))
+        sonos_audio._usage = (None, False)
+        self.assertFalse(sonos_audio.needs_state(cfg))
+        self.assertEqual(sonos_audio.poll(cfg), sonos_audio.EMPTY_STATE)
+
+        cfg_sonos = json.loads((ROOT / 'host/profiles.default.json').read_text(encoding='utf-8'))
+        cfg_sonos['panel'] = {'sonos': {'enabled': True, 'host': '192.168.188.59'}}
+        cfg_sonos['profiles']['Sonos'] = {'pages': {'main': [{'id': 1, 'span': 3, 'live': 'sonos_media', 'label': 'Sonos', 'icon': 'lc:e122', 'color': '#1DB954', 'actions': []}]}}
+        sonos_audio._usage = (None, False)
+        self.assertTrue(sonos_audio.needs_state(cfg_sonos))
+        fake_np = {'room': 'Office', 'ip': '192.168.188.59', 'state': 'PLAYING', 'title': 'Song', 'artist': 'Band',
+                   'source': 'Spotify', 'position': 30.0, 'duration': 120.0, 'album_art': 'https://img/a.jpg', 'volume': 20, 'muted': False}
+        with patch.object(sonos_audio, 'coordinators', return_value=[{'ip': '192.168.188.59', 'name': 'Office', 'uuid': 'u'}]), \
+                patch.object(sonos_audio, 'read_now_playing', return_value=fake_np):
+            polled = sonos_audio.poll(cfg_sonos)
+        self.assertEqual(polled['sonos:title'], 'Song')
+        self.assertTrue(polled['sonos_playing'])
+        self.assertEqual(polled['sonos_art'], 'https://img/a.jpg')
+
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('sonos_plugin_main', ROOT / 'plugins' / 'sonos' / 'main.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        with patch.object(mod, 'call_api'), \
+                patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': ''}), \
+                patch.object(mod, 'play_favorite', return_value={'title': 'Europa 2', 'uri': 'u', 'res_md': ''}) as pf:
+            spk, st = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-favorite', 'args': {'name': 'Europa 2'}, 'button': 16}, ('192.168.188.59', 'Office'))
+        pf.assert_called_once()
+        self.assertEqual((spk, st['title'], st['state']), (('192.168.188.59', 'Office'), 'Europa 2', 'PLAYING'))
+
+        with patch.object(mod, 'call_api'), \
+                patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': ''}), \
+                patch.object(mod, 'play_radio') as pr:
+            _, st2 = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-radio', 'args': {'url': 'https://s/a.mp3', 'title': 'FM'}, 'button': 13}, ('192.168.188.59', 'Office'))
+        pr.assert_called_once_with('192.168.188.59', url='https://s/a.mp3', title='FM')
+        self.assertEqual(st2['title'], 'FM')
+
 
 if __name__ == '__main__':
     unittest.main()

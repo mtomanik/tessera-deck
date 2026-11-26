@@ -770,7 +770,7 @@ const WIDGETS = [
   {kind: 'agents', name: 'AI agents', sub: 'Who works and who waits for you', icon: 'lc:e1bb', span: 3, color: '#58E09B', path: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>'},
   {kind: 'calendar', name: 'Next meeting', sub: 'Your next meeting from your calendar (set it in Program settings)', icon: 'lc:e304', span: 3, color: '#64B5F6', path: '<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4M8 2v4M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/>'}
 ];
-function liveName(live) {return live==='media'?'Music':live==='remote_media'?'Music of a paired device':String(live).startsWith('timer:')?`Timer “${live.slice(6)}”`:WIDGETS.find(w=>w.kind===live)?.name||String(live);}
+function liveName(live) {return live==='media'?'Music':live==='remote_media'?'Music of a paired device':live==='sonos_media'?'Sonos now playing':live==='sonos_volume'?'Sonos volume':live==='sonos_transport'?'Sonos play / pause':String(live).startsWith('timer:')?`Timer “${live.slice(6)}”`:WIDGETS.find(w=>w.kind===live)?.name||String(live);}
 /* What a widget key shows: the host's text while the panel shows this page, otherwise a stand-in. */
 function widgetText(b) {
   const shown=deviceShowsSelection()&&dashboard.device?.widgets?.[b.id];if(shown)return shown;
