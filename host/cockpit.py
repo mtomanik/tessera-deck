@@ -10,8 +10,8 @@ import json
 PROTOCOL = 4
 # The payload after the command word. Twelve of the 20 readings, all full and over their limits, come to 1004.
 MAX_LINE = 1050
-MAX_ID = 39  # DECK_ID_MAX in main/deck_model.h: the panel refuses a longer id
-MAX_AGENTS = 3  # DECK_AGENTS_MAX in main/deck_model.h
+MAX_ID = 39  # DECK_ID_MAX in esp/main/deck_model.h: the panel refuses a longer id
+MAX_AGENTS = 3  # DECK_AGENTS_MAX in esp/main/deck_model.h
 AGENTS = (('claude', 'Claude Code', 'claude.exe'), ('codex', 'Codex', 'codex.exe'),
           ('zcode', 'ZCode', 'zcode.exe'), ('antigravity', 'Antigravity', 'Antigravity IDE.exe'))
 AGENT_PROCESSES = {
@@ -36,7 +36,7 @@ STATS = (('CPU load', 'cpu_load', '%', 100, 95, GREEN), ('CPU temp', 'cpu_temp',
          ('Busiest core', 'cpu_core_max', '%', 100, None, GREEN), ('CPU voltage', 'cpu_volt', 'mV', 1500, None, GREEN),
          ('GPU voltage', 'gpu_volt', 'mV', 1200, None, PURPLE), ('GPU hot spot', 'gpu_hotspot', 'C', 110, 100, PURPLE))
 STAT_IDS = tuple(key for _, key, *_ in STATS)
-MAX_STATS = 12  # DECK_STATS_MAX in main/deck_model.h
+MAX_STATS = 12  # DECK_STATS_MAX in esp/main/deck_model.h
 OLD_PANEL_STATS = 8  # firmware that does not send statsMax shows eight
 
 
