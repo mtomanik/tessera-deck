@@ -218,7 +218,7 @@ class SonosAudioTests(unittest.TestCase):
         self.assertEqual(picked['title'], 'Radio_FM')
         self.assertIn('sid=303', soap.call_args_list[1].args[4])
 
-        # If all favorites fail with HTTP 500, fall back to direct Icecast/MP3 stream.
+        # If all matching candidates fail with HTTP 500, fall back to direct Icecast/MP3 stream.
         with patch.object(sonos_audio, '_soap', side_effect=[
             browse_mixed,
             OSError('Sonos HTTP 500'),
@@ -226,7 +226,7 @@ class SonosAudioTests(unittest.TestCase):
             ET.Element('ok'),
             ET.Element('ok'),
         ]) as soap:
-            fb = sonos_audio.play_favorite('192.168.188.59', name='Radio_FM', fallback_url='https://icecast.stv.livebox.sk/fm_128.mp3')
+            fb = sonos_audio.play_favorite('192.168.188.59', name='radio', fallback_url='https://icecast.stv.livebox.sk/fm_128.mp3')
         self.assertEqual(fb['uri'], 'https://icecast.stv.livebox.sk/fm_128.mp3')
         self.assertIn('x-rincon-mp3radio://icecast.stv.livebox.sk/fm_128.mp3', soap.call_args_list[3].args[4])
 
