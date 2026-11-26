@@ -541,8 +541,13 @@ class HostRuntimeTests(HostCase):
                      types.SimpleNamespace(info={'name': 'ZCode.exe'})]
         with patch.object(psutil, 'process_iter', return_value=processes):
             daemon.agent_tick(1)
-        self.assertEqual(daemon.agents, {'codex': False, 'claude': True, 'zcode': True})
+        self.assertEqual(daemon.agents, {'codex': False, 'claude': True, 'zcode': True, 'antigravity': False})
         self.assertEqual(daemon.substitute('Claude $(agent:claude)'), 'Claude ON')
+        processes.append(types.SimpleNamespace(info={'name': 'Antigravity IDE.exe'}))
+        with patch.object(psutil, 'process_iter', return_value=processes):
+            daemon.agent_tick(10)
+        self.assertTrue(daemon.agents['antigravity'])
+        self.assertEqual(daemon.substitute('Agy $(agent:antigravity)'), 'Agy ON')
 
     def test_invalid_profile_reload_preserves_accepted_config(self):
         with tempfile.TemporaryDirectory() as directory:

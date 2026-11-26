@@ -137,9 +137,8 @@ class BackgroundMixin:
         except (psutil.Error, OSError):
             return
         names |= {name[:-4] for name in names if name.endswith('.exe')}  # Linux programs have no .exe
-        self.agents = {'codex': 'codex.exe' in names or 'codex' in names,
-                       'claude': 'claude.exe' in names or 'claude' in names,
-                       'zcode': 'zcode.exe' in names or 'zcode' in names}
+        self.agents = {key: any(proc.lower() in names for proc in cockpit.agent_processes(key))
+                       for key, _, _ in cockpit.AGENTS}
 
     def live_tick(self):
         """Announce timers that ran out: a notice for the tray, an optional sound and the timer's own actions."""
@@ -183,8 +182,7 @@ class BackgroundMixin:
     def agent_action(self, agent_id, action):
         """A lane button that answered no prompt: bring the tool's window to the front."""
         self.events.add('agent', agent=agent_id, action=action)
-        exe = cockpit.agent_exe(agent_id)
-        shown = bool(exe) and focus_existing_process(exe)
+        shown = any(focus_existing_process(exe) for exe in cockpit.agent_processes(agent_id))
         self.log(f'Agent {agent_id}: {action}' + ('' if shown else ' (its window was not found)'))
 
     def agent_view(self):

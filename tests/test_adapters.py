@@ -74,6 +74,48 @@ class CodexAndGenericTests(unittest.TestCase):
         self.assertEqual(adapters.parse_event('{"a": 1}'), {'a': 1})
 
 
+class AntigravityAdapterTests(unittest.TestCase):
+    def test_antigravity_events_and_project_extraction(self):
+        ws = ['E:\\VSCODE\\Tessera-deck']
+        self.assertEqual(
+            adapters.antigravity({'workspacePaths': ws}, 'SessionStart'),
+            {'antigravity.project': 'Tessera-deck', 'antigravity': 'idle', 'antigravity.tool': '', 'antigravity.message': ''},
+        )
+        self.assertEqual(
+            adapters.antigravity({'invocationNum': 0, 'workspacePaths': ws}, 'PreInvocation'),
+            {'antigravity.project': 'Tessera-deck', 'antigravity': 'working'},
+        )
+        tool = adapters.antigravity({'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'pytest'}}, 'workspacePaths': ws}, 'PreToolUse')
+        self.assertEqual((tool['antigravity'], tool['antigravity.tool']), ('working', 'run_command'))
+        ask = adapters.antigravity({'toolCall': {'name': 'ask_question', 'args': {'questions': [{'question': 'Which branch?'}]}}, 'workspacePaths': ws}, 'PreToolUse')
+        self.assertEqual((ask['antigravity'], ask['antigravity.tool'], ask['antigravity.message']), ('waiting', 'ask_question', 'Which branch?'))
+        self.assertEqual(adapters.antigravity({'fullyIdle': False}, 'Stop')['antigravity'], 'working')
+        self.assertEqual(adapters.antigravity({'fullyIdle': True}, 'Stop')['antigravity'], 'idle')
+        self.assertEqual(adapters.antigravity_hook_reply('PreToolUse'), {'decision': 'allow'})
+        self.assertEqual(adapters.antigravity_hook_reply('Stop'), {})
+
+    def test_antigravity_hooks_and_stopped_host_stdout(self):
+        printed = io.StringIO()
+        real, sys.stdout = sys.stdout, printed
+        try:
+            self.assertEqual(deckctl.main(['hooks', 'antigravity'], Path('missing.json')), 0)
+        finally:
+            sys.stdout = real
+        parsed = json.loads(printed.getvalue())
+        self.assertEqual(set(parsed['tessera-events']), set(adapters.ANTIGRAVITY_EVENTS))
+
+        out = io.StringIO()
+        err = io.StringIO()
+        real_in, real_out, real_err = sys.stdin, sys.stdout, sys.stderr
+        sys.stdin, sys.stdout, sys.stderr = io.StringIO('{"toolCall":{"name":"read_file","args":{}}}'), out, err
+        try:
+            code = deckctl.main(['adapter', 'antigravity', 'PreToolUse'], Path('missing-api.json'))
+        finally:
+            sys.stdin, sys.stdout, sys.stderr = real_in, real_out, real_err
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out.getvalue().strip()), {'decision': 'allow'})
+
+
 class HooksTests(unittest.TestCase):
     def test_the_hooks_block_covers_every_event_in_the_documented_shape(self):
         block = adapters.claude_hooks('run-me')['hooks']

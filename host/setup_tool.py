@@ -132,6 +132,22 @@ def forget_claude_hooks(home: Path | None = None, emit: Callable[[str], None] = 
     return True
 
 
+def forget_antigravity_hooks(home: Path | None = None, emit: Callable[[str], None] = print) -> bool:
+    """Take Tessera's hooks out of Antigravity's settings. True when something was removed."""
+    import antigravity_setup
+    from venv_paths import venv_python
+    try:
+        deckctl = ROOT / 'host/deckctl.py'
+        if not any(antigravity_setup.state(home, deckctl).values()):
+            return False
+        antigravity_setup.update(False, False, venv_python(ROOT), deckctl, home, only_this=True)
+    except (OSError, ValueError) as exc:
+        emit(f"Could not remove Tessera's hooks from Antigravity: {exc}")
+        return False
+    emit("Removed Tessera's hooks from Antigravity (a backup of its hooks is next to them).")
+    return True
+
+
 def uninstall(purge: bool = False, confirm: Callable[[str], str] = input, emit: Callable[[str], None] = print,
               root: Path = ROOT, link: Path | None = None,
               autostart: Callable[[bool], object] | None = None,
@@ -272,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             uninstall(args.purge, sensors_task=load('sensors').sensors_task_exists)
             forget_claude_hooks()
+            forget_antigravity_hooks()
         except OSError as exc:
             print(exc)
             return 1

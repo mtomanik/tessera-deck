@@ -229,7 +229,7 @@ class Daemon(DisplayMixin, BackgroundMixin, PressMixin):
         self.runtime_path = Path(args.profiles).with_name('deck-runtime.local.json')
         self.runtime_written = 0.0
         self.foreground = {'exe': '', 'title': '', 'processes': []}
-        self.agents = {'codex': False, 'claude': False, 'zcode': False}
+        self.agents = {key: False for key, _, _ in cockpit.AGENTS}
         self.agent_scan_at = 0.0
         self.stats = SystemStats()
         self.pc = PcState(audio=read_audio, media=MediaReader(),

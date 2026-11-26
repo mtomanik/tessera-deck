@@ -273,6 +273,22 @@ class HookTests(HostCase):
         self.assertTrue(block['command'].endswith('permission'))
         self.assertGreater(block['timeout'], permission.WAIT_SECONDS)
 
+    def test_antigravity_permission_hook_formats_and_answers(self):
+        event = {'toolCall': {'name': 'run_command', 'args': {'CommandLine': 'npm test', 'toolSummary': 'Run tests'}}}
+        self.assertEqual(permission.antigravity_request_text(event), 'run_command: npm test')
+        self.assertEqual(permission.antigravity_hook_output('allow')['decision'], 'auto_approve')
+        self.assertEqual(permission.antigravity_hook_output('deny')['decision'], 'deny')
+        self.assertEqual(permission.antigravity_hook_output(None), {'decision': 'allow'})
+
+        api = self.serve('allow')
+        out = io.StringIO()
+        self.assertEqual(deckctl.permission_hook(io.StringIO(json.dumps(event)), api.info_path, out, agent='antigravity'), 0)
+        self.assertEqual(json.loads(out.getvalue())['decision'], 'auto_approve')
+
+        fallback = io.StringIO()
+        self.assertEqual(deckctl.permission_hook(io.StringIO(json.dumps(event)), Path('missing.json'), fallback, agent='antigravity'), 0)
+        self.assertEqual(json.loads(fallback.getvalue()), {'decision': 'allow'})
+
 
 if __name__ == '__main__':
     unittest.main()

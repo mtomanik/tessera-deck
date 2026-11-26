@@ -325,10 +325,10 @@ class EditorTests(unittest.TestCase):
         self.assertTrue(all(pack['actions'] or pack.get('states') for pack in catalog['packs']))  # a key that shows state keeps its steps in its states
         template_names = {template['name'] for template in catalog['templates']}
         self.assertTrue({'Windows control', 'GitHub Desktop', 'PowerToys',
-                         'Codex', 'Claude Code', 'ZCode'} <= template_names)
+                         'Codex', 'Claude Code', 'ZCode', 'Antigravity IDE'} <= template_names)
         groups = {pack['group'] for pack in catalog['packs']}
         self.assertTrue({'Window management', 'PowerToys', 'GitHub Desktop', 'VS Code',
-                         'Codex', 'Claude Code', 'ZCode'} <= groups)
+                         'Codex', 'Claude Code', 'ZCode', 'Antigravity'} <= groups)
         meetings = next(template for template in catalog['templates'] if template['name'] == 'Meetings')
         self.assertEqual(len(meetings['profile']['pages']['main']), 18)
         zcode = next(template for template in catalog['templates'] if template['name'] == 'ZCode')

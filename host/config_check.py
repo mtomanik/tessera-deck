@@ -488,7 +488,7 @@ def _check_panel(panel, pages=(), profiles=None):
             raise ValueError('a shortcut needs a profile, a page and an icon like lc:e0ff')
     agents = panel.get('agents', [])
     if not isinstance(agents, list) or any(item not in [key for key, _, _ in cockpit.AGENTS] for item in agents):
-        raise ValueError('panel.agents must list claude, codex or zcode')
+        raise ValueError('panel.agents must list ' + ', '.join(key for key, _, _ in cockpit.AGENTS))
     apps = panel.get('apps', [])
     if (not isinstance(apps, list) or len(apps) > cockpit.MAX_APPS
             or any(not isinstance(item, str) or not re.fullmatch(rf'[A-Za-z0-9_.-]{{1,35}}{SUFFIX}', item) for item in apps)):

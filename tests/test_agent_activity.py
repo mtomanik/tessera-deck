@@ -73,6 +73,23 @@ class ActivityTests(unittest.TestCase):
         self.assertNotIn('claude', agent_activity.merge({}, stale, {}, lambda: self.now))
         self.assertEqual(agent_activity.merge({}, stale, {'claude': True}, lambda: self.now)['claude'], 'idle')
 
+    def test_antigravity_brain_transcript_is_read(self):
+        logs = self.root / 'agy-ide' / 'conv-1' / '.system_generated' / 'logs'
+        logs.mkdir(parents=True)
+        transcript = logs / 'transcript.jsonl'
+        transcript.write_text(
+            '{"workspacePaths":["E:/VSCODE/Tessera-deck"]}\n'
+            '{"tool_calls":[{"name":"run_command","args":{"CommandLine":"python -m unittest"}}]}\n',
+            encoding='utf-8',
+        )
+        os.utime(transcript, (self.now - 4, self.now - 4))
+        reader = agent_activity.AgentActivity(
+            self.root / 'claude', self.root / 'codex', clock=lambda: self.now,
+            antigravity_roots=[self.root / 'agy-ide'],
+        )
+        seen = reader.read()['antigravity']
+        self.assertEqual((seen['state'], seen['project'], seen['tool']), ('working', 'Tessera-deck', 'run_command'))
+
 
 if __name__ == '__main__':
     unittest.main()

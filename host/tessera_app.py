@@ -682,6 +682,16 @@ class Editor:
         return claude_setup.update(data.get('events'), data.get('permission'), python if python.is_file() else Path(sys.executable),
                                    ROOT / 'host/deckctl.py')
 
+    def antigravity_hooks(self, data):
+        """Read or change the Antigravity hooks in ~/.gemini/config/hooks.json."""
+        import antigravity_setup
+        if 'events' not in data and 'permission' not in data:
+            return antigravity_setup.state(deckctl=ROOT / 'host/deckctl.py')
+        python = venv_python(ROOT)
+        return antigravity_setup.update(data.get('events'), data.get('permission'),
+                                        python if python.is_file() else Path(sys.executable),
+                                        ROOT / 'host/deckctl.py')
+
     def plugin_list(self):
         # Installed plugins with their configuration and, when the host runs, their live state.
         manifests, problems = plugins.discover(ROOT / 'plugins')
@@ -750,6 +760,8 @@ class Editor:
             return self.export_diagnostics()
         if command == 'claude-hooks':
             return self.claude_hooks(data)
+        if command == 'antigravity-hooks':
+            return self.antigravity_hooks(data)
         if command == 'plugins':
             return self.plugin_list()
         if command == 'backups':

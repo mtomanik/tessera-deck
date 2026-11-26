@@ -11,7 +11,15 @@ PROTOCOL = 4
 # The payload after the command word. Twelve of the 20 readings, all full and over their limits, come to 1004.
 MAX_LINE = 1050
 MAX_ID = 39  # DECK_ID_MAX in main/deck_model.h: the panel refuses a longer id
-AGENTS = (('claude', 'Claude Code', 'claude.exe'), ('codex', 'Codex', 'codex.exe'), ('zcode', 'ZCode', 'zcode.exe'))
+MAX_AGENTS = 3  # DECK_AGENTS_MAX in main/deck_model.h
+AGENTS = (('claude', 'Claude Code', 'claude.exe'), ('codex', 'Codex', 'codex.exe'),
+          ('zcode', 'ZCode', 'zcode.exe'), ('antigravity', 'Antigravity', 'Antigravity IDE.exe'))
+AGENT_PROCESSES = {
+    'claude': ('claude.exe', 'claude'),
+    'codex': ('codex.exe', 'codex'),
+    'zcode': ('zcode.exe', 'zcode'),
+    'antigravity': ('Antigravity IDE.exe', 'Antigravity.exe', 'agy.exe', 'antigravity-ide', 'antigravity', 'agy'),
+}
 AGENT_ACTIONS = ('allow', 'deny', 'stop', 'open')
 APP_COLORS = ('#B388FF', '#F2B94B', '#7C8CF8')
 MAX_APPS = 3
@@ -56,6 +64,10 @@ def _line(payload: dict) -> str:
 
 def agent_exe(agent_id: str) -> str:
     return next((exe for key, _, exe in AGENTS if key == agent_id), '')
+
+
+def agent_processes(agent_id: str) -> tuple[str, ...]:
+    return AGENT_PROCESSES.get(agent_id, ())
 
 
 SCREENS = ('keys', 'agents', 'mixer', 'status')
@@ -113,6 +125,13 @@ def agents_payload(variables: dict, running: dict, asking: dict | None = None, s
                       'sub': str(variables.get(f'{key}.project', ''))[:30]})
         if state != 'idle' and since.get(key):
             lanes[-1]['at'] = since[key][:5]
+    if len(lanes) > MAX_AGENTS:
+        ranked = sorted(
+            enumerate(lanes),
+            key=lambda item: (0 if item[1].get('q') else 1 if item[1]['state'] == 'waiting'
+                              else 2 if item[1]['state'] == 'working' else 3, item[0]),
+        )[:MAX_AGENTS]
+        lanes = [lane for _, lane in sorted(ranked, key=lambda item: item[0])]
     line = _line({'agents': lanes})
     if len(line) > MAX_LINE:  # only reachable with long non-ASCII text: shorten rather than be refused
         for lane in lanes:

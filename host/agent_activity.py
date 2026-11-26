@@ -19,7 +19,9 @@ FULL_SCAN_SECONDS = 10  # every session file is checked this often; between, onl
 TAIL_BYTES = 16384
 HEAD_BYTES = 4096
 CWD = re.compile(rb'"cwd":"((?:[^"\\]|\\.)*)"')
+WORKSPACE = re.compile(rb'"workspacePaths"\s*:\s*\[\s*"((?:[^"\\]|\\.)*)"')
 TOOL = re.compile(rb'"type":"tool_use","id":"[^"]*","name":"([A-Za-z0-9_-]{1,40})"')
+AGY_TOOL = re.compile(rb'"name"\s*:\s*"([A-Za-z0-9_-]{1,40})"\s*,\s*"args"\s*:')
 
 
 def _newest(paths):
@@ -55,6 +57,18 @@ def _codex_files(root: Path):
                 yield os.path.join(folder, name)
 
 
+def _antigravity_files(roots):
+    for root in roots:
+        try:
+            for convo in os.scandir(root):
+                if convo.is_dir():
+                    transcript = os.path.join(convo.path, '.system_generated', 'logs', 'transcript.jsonl')
+                    if os.path.isfile(transcript):
+                        yield transcript
+        except OSError:
+            continue
+
+
 def _read(path, tail: bool, size: int) -> bytes:
     try:
         with open(path, 'rb') as stream:
@@ -67,8 +81,8 @@ def _read(path, tail: bool, size: int) -> bytes:
 
 
 def project_of(data: bytes) -> str:
-    """The folder name of the last cwd mentioned in `data`, or ''."""
-    found = CWD.findall(data)
+    """The folder name of the last cwd or workspacePaths entry mentioned in `data`, or ''."""
+    found = CWD.findall(data) or WORKSPACE.findall(data)
     if not found:
         return ''
     path = found[-1].decode('utf-8', 'replace').replace('\\\\', '\\').replace('\\/', '/')
@@ -76,10 +90,18 @@ def project_of(data: bytes) -> str:
 
 
 class AgentActivity:
-    def __init__(self, claude_root=None, codex_root=None, clock=time.time):
+    def __init__(self, claude_root=None, codex_root=None, clock=time.time, antigravity_roots=None):
         home = Path.home()
+        if antigravity_roots is None:
+            agy_roots = ((home / '.gemini' / 'antigravity' / 'brain',
+                          home / '.gemini' / 'antigravity-ide' / 'brain',
+                          home / '.gemini' / 'antigravity-cli' / 'brain')
+                         if claude_root is None and codex_root is None else ())
+        else:
+            agy_roots = tuple(Path(r) for r in antigravity_roots)
         self.roots = {'claude': (Path(claude_root) if claude_root else home / '.claude' / 'projects', _claude_files),
-                      'codex': (Path(codex_root) if codex_root else home / '.codex' / 'sessions', _codex_files)}
+                      'codex': (Path(codex_root) if codex_root else home / '.codex' / 'sessions', _codex_files),
+                      'antigravity': (agy_roots, _antigravity_files)}
         self._clock = clock
         self._cache: dict = {}
         self._scanned_at = self._full_at = float('-inf')
@@ -107,7 +129,7 @@ class AgentActivity:
             working = age <= WORKING_SECONDS
             tail = _read(path, True, TAIL_BYTES)
             project = project_of(tail) or project_of(_read(path, False, HEAD_BYTES))
-            tools = TOOL.findall(tail)
+            tools = (AGY_TOOL if key == 'antigravity' else TOOL).findall(tail)
             result[key] = {'state': 'working' if working else 'idle', 'project': project, 'age': age,
                            'tool': tools[-1].decode('ascii', 'replace') if working and tools else ''}
         self._cache = result

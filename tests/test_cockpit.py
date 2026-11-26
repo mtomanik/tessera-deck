@@ -25,6 +25,14 @@ class PayloadTests(unittest.TestCase):
         self.assertEqual((lanes[0]['state'], lanes[0]['text'], lanes[0]['sub']), ('waiting', 'Wants to run: npm test', 'tessera'))
         self.assertEqual(lanes[1]['state'], 'idle')
 
+    def test_more_than_three_active_agents_are_prioritized_to_panel_limit(self):
+        variables = {'claude': 'idle', 'codex': 'working', 'zcode': 'idle', 'antigravity': 'waiting'}
+        running = {'claude': True, 'codex': True, 'zcode': True, 'antigravity': True}
+        lanes = json.loads(cockpit.agents_payload(variables, running))['agents']
+        self.assertEqual(len(lanes), cockpit.MAX_AGENTS)
+        self.assertIn('antigravity', [lane['id'] for lane in lanes])
+        self.assertIn('codex', [lane['id'] for lane in lanes])
+
     def test_a_working_agent_without_a_message_names_its_tool(self):
         lanes = json.loads(cockpit.agents_payload({'claude': 'working', 'claude.tool': 'Bash'}, {}))['agents']
         self.assertEqual(lanes[0]['text'], 'Using Bash')
@@ -109,7 +117,7 @@ class PanelChoiceTests(unittest.TestCase):
 
     def test_the_panel_block_is_validated(self):
         config = json.loads((Path(__file__).resolve().parents[1] / 'host/profiles.default.json').read_text(encoding='utf-8'))
-        good = {'agents': ['claude'], 'apps': ['spotify.exe'], 'mic': False, 'stats': ['ram', 'net_down']}
+        good = {'agents': ['claude', 'antigravity'], 'apps': ['spotify.exe'], 'mic': False, 'stats': ['ram', 'net_down']}
         deck.validate_config(dict(config, panel=good))
         for bad in ({'agents': ['nobody']}, {'apps': ['a.exe'] * 4}, {'apps': ['not a program!']}, {'mic': 'yes'},
                     {'stats': ['cpu_heat']}, {'colour': 'red'}, 'all'):

@@ -128,10 +128,12 @@ def build_parser() -> argparse.ArgumentParser:
         commands.add_parser(name, help=about)
     adapter = commands.add_parser('adapter', help='send what an AI tool reports to the panel')
     adapter.add_argument('name', choices=[*adapters.ADAPTERS, 'generic'])
-    adapter.add_argument('rest', nargs='*', help='generic: NAME STATE [MESSAGE]; codex: the event JSON')
+    adapter.add_argument('rest', nargs='*', help='generic: NAME STATE [MESSAGE]; codex: the event JSON; antigravity: [EVENT]')
     hooks = commands.add_parser('hooks', help='print the settings block that connects a tool')
-    hooks.add_argument('tool', choices=['claude', 'claude-permission'])
-    commands.add_parser('permission', help='Claude Code PermissionRequest hook: answer the prompt on the panel')
+    hooks.add_argument('tool', choices=['claude', 'claude-permission', 'antigravity', 'antigravity-permission'])
+    perm = commands.add_parser('permission', help='PermissionRequest / PreToolUse hook: answer the prompt on the panel')
+    perm.add_argument('agent', nargs='?', choices=list(permission.AGENT_IDS), default='claude',
+                      help='the AI tool (default: claude)')
     return parser
 
 
@@ -169,47 +171,71 @@ def adapter_updates(arguments: argparse.Namespace, stdin) -> dict:
             return adapters.generic(*arguments.rest[:3])
         except ValueError as exc:
             raise DeckctlError(str(exc)) from exc
+    if arguments.name == 'antigravity':
+        text = stdin.read(adapters.MAX_INPUT + 1)
+        hook_event = arguments.rest[0] if arguments.rest else ''
+        return adapters.antigravity(adapters.parse_event(text), hook_event)
     text = arguments.rest[-1] if arguments.name == 'codex' and arguments.rest else stdin.read(adapters.MAX_INPUT + 1)
     return adapters.ADAPTERS[arguments.name](adapters.parse_event(text))
 
 
-def permission_hook(stdin, info_path: Path, out) -> int:
-    """Print allow or deny when the panel answered; print nothing otherwise, so the tool shows its own dialog."""
+def permission_hook(stdin, info_path: Path, out, agent: str = 'claude') -> int:
+    """Print allow or deny when the panel answered; print nothing for Claude or allow-pass-through for Antigravity."""
     try:
         raw = stdin.read(adapters.MAX_INPUT + 1)
-        text = permission.request_text(json.loads(raw) if len(raw) <= adapters.MAX_INPUT else None)
-        reply = call(load_info(info_path), 'POST', '/v1/permission', {'agent': 'claude', 'text': text},
-                     timeout=permission.WAIT_SECONDS + 3)
-        out.write(json.dumps(permission.hook_output(reply.get('decision')), separators=(',', ':')) + '\n')
+        payload = json.loads(raw) if len(raw) <= adapters.MAX_INPUT else None
+        if agent == 'antigravity':
+            text = permission.antigravity_request_text(payload)
+            reply = call(load_info(info_path), 'POST', '/v1/permission', {'agent': 'antigravity', 'text': text},
+                         timeout=permission.WAIT_SECONDS + 3)
+            out.write(json.dumps(permission.antigravity_hook_output(reply.get('decision')), separators=(',', ':')) + '\n')
+        else:
+            text = permission.request_text(payload)
+            reply = call(load_info(info_path), 'POST', '/v1/permission', {'agent': 'claude', 'text': text},
+                         timeout=permission.WAIT_SECONDS + 3)
+            out.write(json.dumps(permission.hook_output(reply.get('decision')), separators=(',', ':')) + '\n')
     except (DeckctlError, ValueError, TypeError, AttributeError, RecursionError):
-        pass  # never an answer the panel did not give
+        if agent == 'antigravity':
+            out.write(json.dumps(permission.antigravity_hook_output(None), separators=(',', ':')) + '\n')
     return 0
 
 
 def hooks_block(tool: str) -> dict:
     python = venv_python(Path(__file__).resolve().parents[1])
+    py_exe = python if python.is_file() else Path(sys.executable)
+    deckctl_path = Path(__file__).resolve()
     if tool == 'claude-permission':
-        command = adapters.deckctl_command(python if python.is_file() else Path(sys.executable), Path(__file__).resolve())
-        command = command.removesuffix('adapter claude') + 'permission'
+        command = adapters.deckctl_command(py_exe, deckctl_path).removesuffix('adapter claude') + 'permission'
         return {'hooks': {'PermissionRequest': [{'matcher': '', 'hooks': [{'type': 'command', 'command': command,
                                                                               'timeout': permission.WAIT_SECONDS + 5}]}]}}
-    return adapters.claude_hooks(adapters.deckctl_command(python if python.is_file() else Path(sys.executable),
-                                                          Path(__file__).resolve()))
+    if tool == 'antigravity':
+        return {'tessera-events': adapters.antigravity_hooks(adapters.deckctl_antigravity_command(py_exe, deckctl_path))}
+    if tool == 'antigravity-permission':
+        command = adapters.deckctl_command(py_exe, deckctl_path).removesuffix('adapter claude') + 'permission antigravity'
+        return {'tessera-permission': {'PreToolUse': [{'matcher': 'run_command', 'hooks': [{'type': 'command',
+                                                                                             'command': command,
+                                                                                             'timeout': permission.WAIT_SECONDS + 5}]}]}}
+    return adapters.claude_hooks(adapters.deckctl_command(py_exe, deckctl_path))
 
 
 def main(argv=None, info_path: Path = INFO_PATH) -> int:
     arguments = build_parser().parse_args(argv)
     if arguments.command == 'permission':
-        return permission_hook(sys.stdin, info_path, sys.stdout)
+        return permission_hook(sys.stdin, info_path, sys.stdout, agent=arguments.agent)
     if arguments.command == 'hooks':
         print(json.dumps(hooks_block(arguments.tool), indent=2))
         return 0
+    hook_event = arguments.rest[0] if arguments.command == 'adapter' and arguments.name == 'antigravity' and arguments.rest else ''
     try:
         result = run(arguments, load_info(info_path))
     except DeckctlError as exc:
         print(f'deckctl: {exc}', file=sys.stderr)
+        if arguments.command == 'adapter' and arguments.name == 'antigravity':
+            print(json.dumps(adapters.antigravity_hook_reply(hook_event), separators=(',', ':')))
         # A hook must never fail the tool that called it: a stopped host is not the tool's problem.
         return 0 if arguments.command == 'adapter' and arguments.name != 'generic' else 1
+    if arguments.command == 'adapter' and arguments.name == 'antigravity':
+        print(json.dumps(adapters.antigravity_hook_reply(hook_event), separators=(',', ':')))
     if arguments.command == 'status':
         print(json.dumps(result, indent=2))
     if arguments.command == 'get':

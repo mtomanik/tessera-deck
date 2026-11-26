@@ -27,6 +27,7 @@ else:
     import pystray  # noqa: E402
 from PIL import Image, ImageDraw
 
+import cockpit
 from deck_control import (ROOT, Controller, autostart_enabled, firmware_installing, save_profiles, set_autostart, stop_editor,
                           startup_script_path)
 from process_flags import DETACHED, NO_WINDOW
@@ -61,7 +62,7 @@ def tray_state(status: dict) -> str:
 def status_text(status: dict) -> str:
     state = tray_state(status)
     device = status.get('device', {})
-    waiting = [name for name, agent in (('Claude', 'claude'), ('Codex', 'codex'), ('ZCode', 'zcode'))
+    waiting = [name.split()[0] for agent, name, _ in cockpit.AGENTS
                if status.get('agent_states', {}).get(agent) == 'waiting']
     suffix = f' · {", ".join(waiting)} waiting for you' if waiting else ''
     if state == 'connected':

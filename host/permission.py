@@ -17,7 +17,7 @@ WAIT_SECONDS = 25
 SETTLE_SECONDS = 0.8  # a touch this soon after a question appears was meant for what stood there before
 TOOL = re.compile(r'[A-Za-z0-9_-]{1,64}')
 DECISIONS = ('allow', 'deny')
-AGENT_IDS = ('claude',)  # the tools whose prompts can be answered here
+AGENT_IDS = ('claude', 'antigravity')  # the tools whose prompts can be answered here
 
 
 def printable(text: str) -> bool:
@@ -50,6 +50,43 @@ def hook_output(decision: str) -> dict:
     if decision not in DECISIONS:
         raise ValueError('no decision')
     return {'hookSpecificOutput': {'hookEventName': 'PermissionRequest', 'decision': {'behavior': decision}}}
+
+
+_AGY_HIDE_ARGS = {'toolSummary', 'WaitMsBeforeAsync', 'NotificationTimeoutSeconds'}
+
+
+def antigravity_request_text(payload) -> str:
+    """'run_command: npm test' for an Antigravity PreToolUse hook event; ValueError when it cannot be shown in full."""
+    if not isinstance(payload, dict):
+        raise ValueError('not an Antigravity tool call')
+    call = payload.get('toolCall')
+    if not isinstance(call, dict):
+        raise ValueError('not an Antigravity tool call')
+    tool, arguments = call.get('name'), call.get('args')
+    if not isinstance(tool, str) or not TOOL.fullmatch(tool) or not isinstance(arguments, dict):
+        raise ValueError('unsupported request')
+    if tool == 'run_command':
+        shown = {key: value for key, value in arguments.items() if key not in _AGY_HIDE_ARGS}
+        if set(shown) == {'CommandLine'} and isinstance(shown['CommandLine'], str):
+            detail = shown['CommandLine']
+        else:
+            detail = json.dumps(shown, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    else:
+        detail = json.dumps(arguments, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    text = f'{tool}: {detail}'
+    if not detail or len(text) > MAX_TEXT or not printable(text):
+        raise ValueError('the request cannot be shown in full on the panel')
+    return text
+
+
+def antigravity_hook_output(decision: str | None) -> dict:
+    if decision == 'allow':
+        return {'decision': 'auto_approve', 'reason': 'Approved on Tessera panel'}
+    if decision == 'deny':
+        return {'decision': 'deny', 'reason': 'Denied on Tessera panel'}
+    if decision is None:
+        return {'decision': 'allow'}
+    raise ValueError('no decision')
 
 
 class Desk:

@@ -1205,6 +1205,152 @@
       ]
     },
     {
+      "group": "Antigravity",
+      "name": "Open Antigravity IDE",
+      "icon": "play",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "shell",
+          "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\Antigravity IDE\\Antigravity IDE.exe\""
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Open Antigravity App",
+      "icon": "play",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "shell",
+          "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe\""
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Start Antigravity CLI",
+      "icon": "play",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "shell",
+          "command": "start \"\" agy"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Inline command",
+      "icon": "bolt",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+i"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Agent sidebar",
+      "icon": "settings",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+l"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Command palette",
+      "icon": "search",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+shift+p"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Quick open file",
+      "icon": "search",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+p"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Toggle terminal",
+      "icon": "list",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+grave"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Accept suggestion",
+      "icon": "ok",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "tab"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Cancel or stop",
+      "icon": "stop",
+      "color": "#FF7070",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "escape"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Save file",
+      "icon": "ok",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "hotkey",
+          "keys": "ctrl+s"
+        }
+      ]
+    },
+    {
+      "group": "Antigravity",
+      "name": "Antigravity status",
+      "icon": "target",
+      "color": "#58E09B",
+      "actions": [
+        {
+          "type": "plugin",
+          "plugin": "antigravity",
+          "command": "status-notify",
+          "args": {}
+        }
+      ]
+    },
+    {
       "group": "Windows",
       "name": "Clipboard history",
       "icon": "list",
@@ -4860,6 +5006,166 @@
                 {
                   "type": "hotkey",
                   "keys": "win+period"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Antigravity IDE",
+      "description": "Antigravity IDE and App shortcuts, inline command, agent sidebar and live status",
+      "profile": {
+        "match": [
+          "antigravity ide.exe",
+          "antigravity.exe"
+        ],
+        "pages": {
+          "main": [
+            {
+              "id": 1,
+              "label": "Agy $(agent:antigravity)",
+              "icon": "play",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "shell",
+                  "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\Antigravity IDE\\Antigravity IDE.exe\""
+                }
+              ]
+            },
+            {
+              "id": 2,
+              "label": "Agent chat",
+              "icon": "settings",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+l"
+                }
+              ]
+            },
+            {
+              "id": 3,
+              "label": "Inline cmd",
+              "icon": "bolt",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+i"
+                }
+              ]
+            },
+            {
+              "id": 4,
+              "label": "Palette",
+              "icon": "search",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+shift+p"
+                }
+              ]
+            },
+            {
+              "id": 5,
+              "label": "Quick open",
+              "icon": "search",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+p"
+                }
+              ]
+            },
+            {
+              "id": 6,
+              "label": "Terminal",
+              "icon": "list",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+grave"
+                }
+              ]
+            },
+            {
+              "id": 7,
+              "label": "Accept Tab",
+              "icon": "ok",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "tab"
+                }
+              ]
+            },
+            {
+              "id": 8,
+              "label": "Save",
+              "icon": "ok",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "ctrl+s"
+                }
+              ]
+            },
+            {
+              "id": 9,
+              "label": "Stop / Esc",
+              "icon": "stop",
+              "color": "#FF7070",
+              "actions": [
+                {
+                  "type": "hotkey",
+                  "keys": "escape"
+                }
+              ]
+            },
+            {
+              "id": 10,
+              "label": "Agy CLI",
+              "icon": "play",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "shell",
+                  "command": "start \"\" agy"
+                }
+              ]
+            },
+            {
+              "id": 11,
+              "label": "Agy App",
+              "icon": "play",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "shell",
+                  "command": "start \"\" \"%LOCALAPPDATA%\\Programs\\antigravity\\Antigravity.exe\""
+                }
+              ]
+            },
+            {
+              "id": 12,
+              "label": "Status",
+              "icon": "target",
+              "color": "#58E09B",
+              "actions": [
+                {
+                  "type": "plugin",
+                  "plugin": "antigravity",
+                  "command": "status-notify",
+                  "args": {}
                 }
               ]
             }

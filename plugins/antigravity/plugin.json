@@ -1,0 +1,15 @@
+{
+  "id": "antigravity",
+  "name": "Antigravity",
+  "description": "Monitor Antigravity App, IDE and CLI sessions and trigger quick actions",
+  "version": "1.0.0",
+  "api": 1,
+  "command": ["python", "main.py"],
+  "permissions": ["vars", "events", "notify", "feedback"],
+  "settings": {
+    "poll_seconds": {"type": "number", "label": "Seconds between transcript checks", "default": 3},
+    "ide_path": {"type": "text", "label": "Custom path to Antigravity IDE executable (optional)", "default": ""},
+    "app_path": {"type": "text", "label": "Custom path to Antigravity App executable (optional)", "default": ""},
+    "agy_command": {"type": "text", "label": "Antigravity CLI command (default: agy)", "default": "agy"}
+  }
+}

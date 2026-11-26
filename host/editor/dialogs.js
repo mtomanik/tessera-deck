@@ -608,7 +608,7 @@ $('#iconify-query').addEventListener('keydown', event => { if (event.key === 'En
 
 
 /* The agents and readings the panel's agents and status screens can show (chosen on those screens in the rail). */
-const PANEL_AGENTS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['zcode', 'ZCode']];
+const PANEL_AGENTS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['zcode', 'ZCode'], ['antigravity', 'Antigravity']];
 const PANEL_STATS = [['cpu_load', 'CPU load'], ['cpu_temp', 'CPU temperature'], ['ram', 'RAM'], ['disk', 'Disk'], ['gpu_load', 'GPU load'], ['gpu_temp', 'GPU temperature'], ['vram', 'Video memory'], ['net_down', 'Download speed'],
   ['net_up', 'Upload speed'], ['uptime', 'Uptime'], ['cpu_clock', 'CPU clock'], ['cpu_power', 'CPU power'], ['gpu_power', 'GPU power'], ['gpu_clock', 'GPU clock'], ['gpu_fan', 'GPU fan'], ['fps', 'FPS'],
   ['cpu_core_max', 'Busiest CPU core'], ['cpu_volt', 'CPU voltage'], ['gpu_volt', 'GPU voltage'], ['gpu_hotspot', 'GPU hot spot']];
@@ -643,6 +643,20 @@ async function claudeSettings() {
   }, 'Apply');
 }
 $('#claude-open').onclick = () => claudeSettings().catch(showError);
+
+/* Connect Antigravity: hooks in ~/.gemini/config/hooks.json for Antigravity App, IDE and CLI. */
+async function antigravitySettings() {
+  document.querySelectorAll('.more-menu').forEach(menu => { menu.hidden = true; });
+  const now = await api('command/antigravity-hooks', {});
+  dialog('Connect Antigravity', [
+    {name: 'events', label: 'Show what Antigravity is doing (working, waiting for you, idle)', type: 'checkbox', value: now.events, note: 'Adds Tessera’s hooks to ~/.gemini/config/hooks.json for Antigravity App, IDE and CLI. Your other hooks stay as they are, and a backup is kept next to the file.'},
+    {name: 'permission', label: 'Answer Antigravity run_command prompts on the panel', type: 'checkbox', value: now.permission, note: 'Allow and Deny on the agents screen approve or block run_command calls. If the panel is not connected or nobody answers within 25 seconds, Antigravity falls back to its normal policy.'}
+  ], values => {
+    api('command/antigravity-hooks', {events: Boolean(values.events), permission: Boolean(values.permission)})
+      .then(() => { toast('Saved Antigravity hooks.'); loadHooks(); }).catch(showError);
+  }, 'Apply');
+}
+$('#antigravity-open').onclick = () => antigravitySettings().catch(showError);
 
 /* Getting started: a live checklist on a first run. The host keeps the flags (setup-state), so a starter deck
    still counts as new; the status poll ticks the steps. More → Getting started opens it again. */
@@ -768,7 +782,7 @@ const RAIL = [
   ['mixer', 'Mixer', '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>'],
   ['status', 'Status', '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>']
 ];
-let editorView = 'keys', hooksState = null;
+let editorView = 'keys', hooksState = null, antigravityHooksState = null;
 function panelChoice() {
   return {agents: PANEL_AGENTS.map(a => a[0]), apps: [], mic: true, ...(config?.panel || {}),
           stats: savedStats() ?? PANEL_STATS.slice(0, panelStatsMax()).map(s => s[0])};
@@ -822,6 +836,7 @@ function setEditorView(id) {
 }
 async function loadHooks() {
   try { hooksState = await api('command/claude-hooks', {}); } catch (error) { hooksState = {error: true}; }
+  try { antigravityHooksState = await api('command/antigravity-hooks', {}); } catch (error) { antigravityHooksState = {error: true}; }
   if (editorView === 'agents') renderScreen();
 }
 const AGENT_STATE_TEXT = {working: 'Working', waiting: 'Waiting for you', idle: 'Idle'};
@@ -845,7 +860,12 @@ function renderScreen() {
     const claude = element('div', {class: 'screen-card'},
       element('div', {}, text('strong', 'Claude Code connection'), text('small', hooksState === null ? 'Checking …' : hooksState.error ? 'Could not check' : connected ? 'Connected: the panel shows “waiting for you”' + (hooksState.permission ? ' and Allow / Deny answer permission questions.' : '.') : 'Not connected: the panel only sees working and idle.')),
       button(connected ? 'Change …' : 'Connect …', () => claudeSettings().catch(showError), 'outline'));
-    body = [...head('Agents', 'What the panel’s agents screen shows. Working and idle come from the tools’ own session files.'), ...lanes, claude];
+    const agyConnected = antigravityHooksState && antigravityHooksState.events;
+    const antigravity = element('div', {class: 'screen-card'},
+      element('div', {}, text('strong', 'Antigravity connection'), text('small', antigravityHooksState === null ? 'Checking …' : antigravityHooksState.error ? 'Could not check' : agyConnected ? 'Connected: Antigravity App, IDE and CLI hooks active' + (antigravityHooksState.permission ? ' (run_command prompts on panel).' : '.') : 'Not connected: the panel only reads local brain transcripts.')),
+      button(agyConnected ? 'Change …' : 'Connect …', () => antigravitySettings().catch(showError), 'outline'));
+    const capNote = choice.agents.length > 3 ? [text('p', 'The panel shows up to three active lanes at once, prioritizing agents that are waiting or working.', 'hint')] : [];
+    body = [...head('Agents', 'What the panel’s agents screen shows. Working and idle come from the tools’ own session files.'), ...capNote, ...lanes, claude, antigravity];
   } else if (editorView === 'mixer') {
     const faders = (dashboard.mixer || []).map(f => element('div', {class: 'screen-fader' + (f.muted ? ' muted' : '')},
       text('b', f.muted ? 'Muted' : f.level + ' %'), element('span', {class: 'fader-track'}, element('i', {style: `height:${f.level}%;background:${f.muted ? '#3a4950' : f.color}`})), text('small', f.name)));
@@ -905,7 +925,7 @@ $('#rail-open').onclick = railSettings;
 renderRail();
 
 /* The rail dialog: a live preview of the rail beside the screens (on/off, order) and the shortcuts (page and icon). */
-const SCREEN_INFO = {keys: ['Keys', 'Your pages and keys'], agents: ['Agents', 'Claude Code, Codex and ZCode'], mixer: ['Mixer', 'Sound per program and the microphone'], status: ['Status', 'CPU, GPU, RAM, disk and network']};
+const SCREEN_INFO = {keys: ['Keys', 'Your pages and keys'], agents: ['Agents', 'Claude Code, Codex, ZCode and Antigravity'], mixer: ['Mixer', 'Sound per program and the microphone'], status: ['Status', 'CPU, GPU, RAM, disk and network']};
 let railDraft = null;
 const railIcon = path => { const node = element('span', {class: 'rail-ic', 'aria-hidden': 'true'}); node.innerHTML = `<svg viewBox="0 0 24 24">${path}</svg>`; return node; };
 /* A shortcut's icon: one of the quick icons, or any icon from the library. */
