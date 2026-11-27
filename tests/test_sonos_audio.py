@@ -268,6 +268,44 @@ class SonosAudioTests(unittest.TestCase):
         self.assertIsNone(st_fail)
         self.assertIn({'button': 6, 'ok': False}, [c.args[4] for c in api_mock.call_args_list if c.args[3] == '/v1/feedback'])
 
+    def test_play_favorite_signature_priority_and_fallback_stream_in_host_and_plugin(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('sonos_plugin_main', ROOT / 'plugins' / 'sonos' / 'main.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        mixed_favs = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/">'
+            '<item><dc:title>Rtvs radio fm</dc:title>'
+            '<res>x-sonosapi-stream:s20225?sid=333&amp;flags=8232&amp;sn=3</res>'
+            '<r:resMD>&lt;DIDL&gt;old&lt;/DIDL&gt;</r:resMD>'
+            '<r:description>TuneIn (New) Station</r:description></item>'
+            '<item><dc:title>Radio_FM</dc:title>'
+            '<res>x-sonosapi-stream:tunein%3a200389?sid=303&amp;flags=8232&amp;sn=1</res>'
+            '<r:resMD>&lt;DIDL&gt;new&lt;/DIDL&gt;</r:resMD>'
+            '<r:description>Sonos Radio Station</r:description></item>'
+            '</DIDL-Lite>'
+        )
+        browse_mixed = ET.fromstring(f'<r><Result>{sonos_audio.xml_escape(mixed_favs)}</Result></r>')
+
+        for target_mod in (sonos_audio, mod):
+            with patch.object(target_mod, '_soap', side_effect=[browse_mixed, ET.Element('ok'), ET.Element('ok')]) as soap:
+                picked = target_mod.play_favorite('192.168.188.59', name='radio', fallback_url='https://icecast.stv.livebox.sk/fm_128.mp3')
+            self.assertEqual(picked['title'], 'Radio_FM')
+            self.assertIn('sid=303', soap.call_args_list[1].args[4])
+
+            with patch.object(target_mod, '_soap', side_effect=[
+                browse_mixed,
+                OSError('Sonos HTTP 500'),
+                OSError('Sonos HTTP 500'),
+                ET.Element('ok'),
+                ET.Element('ok'),
+            ]) as soap:
+                fb = target_mod.play_favorite('192.168.188.59', name='radio', fallback_url='https://icecast.stv.livebox.sk/fm_128.mp3')
+            self.assertEqual(fb['uri'], 'https://icecast.stv.livebox.sk/fm_128.mp3')
+            self.assertIn('x-rincon-mp3radio://icecast.stv.livebox.sk/fm_128.mp3', soap.call_args_list[3].args[4])
+
 
 if __name__ == '__main__':
     unittest.main()
