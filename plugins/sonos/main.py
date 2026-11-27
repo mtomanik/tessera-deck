@@ -24,6 +24,8 @@ from xml.sax.saxutils import escape as xml_escape
 MAX_FAILURES = 5
 SONOS_PORT = 1400
 TIMEOUT = 1.8
+PLAY_TIMEOUT = 8.0
+FAVORITES_TTL = 300.0
 HOST_PATTERN = re.compile(r'^[A-Za-z0-9.-]{1,64}$')
 STREAM_SCHEMES = ('http://', 'https://', 'x-rincon-mp3radio://', 'aac://')
 HOST_DIR = Path(__file__).resolve().parents[2] / 'host'
@@ -31,6 +33,7 @@ SPOTIFY_SESSION_PATH = HOST_DIR / 'sonos-spotify.local.json'
 SONOS_MODE_PATH = HOST_DIR / 'sonos-mode.local.json'
 SPOTIFY_MODE_TTL = 180.0
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+_fav_cache: dict[str, tuple[float, list[dict]]] = {}
 
 
 def call_api(api: str, token: str, method: str, path: str, data: dict | None = None, timeout: float = 35):
@@ -52,7 +55,7 @@ def newest_event(api: str, token: str) -> int:
     return reply['last']
 
 
-def _soap(ip: str, path: str, service: str, action: str, body_inner: str = '') -> ET.Element:
+def _soap(ip: str, path: str, service: str, action: str, body_inner: str = '', timeout: float = TIMEOUT) -> ET.Element:
     envelope = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
@@ -65,7 +68,7 @@ def _soap(ip: str, path: str, service: str, action: str, body_inner: str = '') -
         method='POST',
         headers={'Content-Type': 'text/xml; charset="utf-8"', 'SOAPACTION': f'"{service}#{action}"'},
     )
-    with LOCAL.open(req, timeout=TIMEOUT) as reply:
+    with LOCAL.open(req, timeout=timeout) as reply:
         return ET.fromstring(reply.read().decode('utf-8', 'replace'))
 
 
@@ -327,7 +330,11 @@ def set_mute(ip: str, muted: bool) -> None:
               'SetMute', f'<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>{val}</DesiredMute>')
 
 
-def browse_favorites(ip: str, count: int = 50) -> list[dict]:
+def browse_favorites(ip: str, count: int = 50, force: bool = False) -> list[dict]:
+    now = time.monotonic()
+    cached = _fav_cache.get(ip)
+    if not force and cached is not None and now - cached[0] < FAVORITES_TTL:
+        return list(cached[1])
     body = (
         '<ObjectID>FV:2</ObjectID>'
         '<BrowseFlag>BrowseDirectChildren</BrowseFlag>'
@@ -360,6 +367,7 @@ def browse_favorites(ip: str, count: int = 50) -> list[dict]:
                 description = text
         if uri:
             items.append({'title': title, 'uri': uri, 'res_md': res_md, 'description': description})
+    _fav_cache[ip] = (now, list(items))
     return items
 
 
@@ -399,6 +407,8 @@ def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '', fall
                 return {'title': name or 'Online Radio', 'uri': fallback_url, 'res_md': ''}
             raise ValueError('play-favorite requires name or uri')
         candidates = _favorite_candidates(browse_favorites(ip), needle)
+        if not candidates:
+            candidates = _favorite_candidates(browse_favorites(ip, force=True), needle)
 
     last_err: Exception | None = None
     for candidate in candidates:
@@ -409,9 +419,9 @@ def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '', fall
         )
         try:
             _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body, timeout=PLAY_TIMEOUT)
             _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>', timeout=PLAY_TIMEOUT)
             return candidate
         except (OSError, urllib.error.URLError) as exc:
             last_err = exc
@@ -448,9 +458,9 @@ def play_radio(ip: str, url: str, title: str = 'Online Radio') -> None:
         f'<CurrentURIMetaData>{xml_escape(didl)}</CurrentURIMetaData>'
     )
     _soap(ip, '/MediaRenderer/AVTransport/Control',
-          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body, timeout=PLAY_TIMEOUT)
     _soap(ip, '/MediaRenderer/AVTransport/Control',
-          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>', timeout=PLAY_TIMEOUT)
 
 
 def smtc_spotify(action: str):
@@ -508,13 +518,26 @@ def resume_spotify_on_sonos(ip: str, wait_seconds: float = 1.8) -> tuple[bool, s
         body = f'<InstanceID>0</InstanceID><CurrentURI>{xml_escape(uri)}</CurrentURI><CurrentURIMetaData>{xml_escape(meta)}</CurrentURIMetaData>'
         try:
             _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body, timeout=PLAY_TIMEOUT)
             _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>', timeout=PLAY_TIMEOUT)
             return True, source_name
         except (OSError, urllib.error.URLError):
             continue
     return False, 'Select Office in Spotify Connect once, then press Play'
+
+
+def _detach_spotify(ip: str, status: dict) -> None:
+    """Pause active Spotify Connect cleanly so Sonos releases its cloud-queue lock before starting radio."""
+    if not status.get('is_spotify'):
+        return
+    if status.get('state') in ('PLAYING', 'TRANSITIONING'):
+        try:
+            _soap(ip, '/MediaRenderer/AVTransport/Control',
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'Pause', '<InstanceID>0</InstanceID>', timeout=PLAY_TIMEOUT)
+        except (OSError, urllib.error.URLError):
+            pass
+    smtc_spotify('pause')
 
 
 def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: dict,
@@ -597,6 +620,7 @@ def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: 
             _soap(ip, '/MediaRenderer/AVTransport/Control',
                   'urn:schemas-upnp-org:service:AVTransport:1', action, '<InstanceID>0</InstanceID>')
         elif command == 'play-favorite':
+            _detach_spotify(ip, status)
             write_mode('sonos')
             matched = play_favorite(
                 ip,
@@ -610,6 +634,7 @@ def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: 
             status['artist'] = 'Live radio'
             status['mode'] = 'sonos'
         elif command == 'play-radio':
+            _detach_spotify(ip, status)
             write_mode('sonos')
             title = str(args.get('title') or 'Online Radio')
             play_radio(ip, url=str(args.get('url') or ''), title=title)
@@ -626,7 +651,7 @@ def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: 
     except (OSError, urllib.error.URLError, ValueError, ET.ParseError) as exc:
         feedback(False)
         call_api(api, token, 'POST', '/v1/notify', {'text': f'Sonos error: {str(exc)[:80]}', 'level': 'error'})
-        return None, None
+        return speaker, None
 
 
 def main() -> int:

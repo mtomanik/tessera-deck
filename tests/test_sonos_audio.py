@@ -306,6 +306,42 @@ class SonosAudioTests(unittest.TestCase):
             self.assertEqual(fb['uri'], 'https://icecast.stv.livebox.sk/fm_128.mp3')
             self.assertIn('x-rincon-mp3radio://icecast.stv.livebox.sk/fm_128.mp3', soap.call_args_list[3].args[4])
 
+    def test_play_favorite_uses_play_timeout_and_detaches_spotify_and_keeps_speaker(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('sonos_plugin_main', ROOT / 'plugins' / 'sonos' / 'main.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod._fav_cache.clear()
+
+        didl = (
+            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            '<item><dc:title>Radio_FM</dc:title><res>x-sonosapi-stream:tunein%3a200389?sid=303</res></item>'
+            '</DIDL-Lite>'
+        )
+        browse_res = ET.fromstring(f'<r><Result>{sonos_audio.xml_escape(didl)}</Result></r>')
+        with patch.object(mod, '_soap', side_effect=[browse_res, ET.Element('ok'), ET.Element('ok')]) as soap:
+            mod.play_favorite('192.168.188.59', name='Radio_FM')
+        self.assertGreaterEqual(soap.call_args_list[1].kwargs.get('timeout', 0), 8.0)
+        self.assertGreaterEqual(soap.call_args_list[2].kwargs.get('timeout', 0), 8.0)
+
+        with patch.object(sonos_audio, '_soap', side_effect=[ET.Element('ok'), ET.Element('ok')]) as h_soap:
+            sonos_audio.play_stream('192.168.188.59', 'https://icecast.stv.livebox.sk/fm_128.mp3', 'Radio_FM')
+        self.assertGreaterEqual(h_soap.call_args_list[0].kwargs.get('timeout', 0), 8.0)
+        self.assertGreaterEqual(h_soap.call_args_list[1].kwargs.get('timeout', 0), 8.0)
+
+        # Switching from Spotify Connect to radio detaches Spotify cleanly first and keeps speaker on timeout
+        with patch.object(mod, 'call_api'), \
+                patch.object(mod, 'read_status', return_value={'volume': 10, 'muted': False, 'state': 'PLAYING', 'title': 'Song', 'artist': 'Artist', 'is_spotify': True}), \
+                patch.object(mod, '_soap', return_value=ET.Element('ok')) as pause_soap, \
+                patch.object(mod, 'smtc_spotify') as smtc, \
+                patch.object(mod, 'play_favorite', side_effect=OSError('timed out')):
+            spk, st = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-favorite', 'args': {'name': 'Radio_FM'}, 'button': 13}, ('192.168.188.59', 'Office'))
+        pause_soap.assert_called_once()
+        self.assertEqual(pause_soap.call_args.args[3], 'Pause')
+        smtc.assert_called_once_with('pause')
+        self.assertEqual(spk, ('192.168.188.59', 'Office'))
+        self.assertIsNone(st)
+
 
 if __name__ == '__main__':
     unittest.main()

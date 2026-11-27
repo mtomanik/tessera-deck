@@ -21,6 +21,7 @@ COLOR = '#FFA726'
 NAME_LENGTH = 15
 SONOS_PORT = 1400
 TIMEOUT = 1.5
+PLAY_TIMEOUT = 8.0
 DISCOVERY_TTL = 60.0
 HOST_PATTERN = re.compile(r'^[A-Za-z0-9.-]{1,64}$')
 MAX_LINE = 1100
@@ -72,7 +73,7 @@ def _ip_of(fader_id: str) -> str:
     return ip
 
 
-def _soap(ip: str, path: str, service: str, action: str, body_inner: str = '') -> ET.Element:
+def _soap(ip: str, path: str, service: str, action: str, body_inner: str = '', timeout: float = TIMEOUT) -> ET.Element:
     envelope = (
         '<?xml version="1.0" encoding="utf-8"?>'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
@@ -89,7 +90,7 @@ def _soap(ip: str, path: str, service: str, action: str, body_inner: str = '') -
         },
     )
     try:
-        with LOCAL.open(req, timeout=TIMEOUT) as reply:
+        with LOCAL.open(req, timeout=timeout) as reply:
             raw = reply.read().decode('utf-8', 'replace')
     except urllib.error.HTTPError as exc:
         raise OSError(f'Sonos HTTP {exc.code}') from exc
@@ -303,7 +304,7 @@ def transport(ip: str, action: str) -> None:
     extra = '<Speed>1</Speed>' if action == 'Play' else ''
     _soap(ip, '/MediaRenderer/AVTransport/Control',
           'urn:schemas-upnp-org:service:AVTransport:1',
-          action, f'<InstanceID>0</InstanceID>{extra}')
+          action, f'<InstanceID>0</InstanceID>{extra}', timeout=PLAY_TIMEOUT)
 
 
 def parse_duration(text: str) -> float:
@@ -523,9 +524,9 @@ def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '', fall
         )
         try:
             _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body, timeout=PLAY_TIMEOUT)
             _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>', timeout=PLAY_TIMEOUT)
             return candidate
         except OSError as exc:
             last_err = exc
@@ -564,9 +565,9 @@ def play_stream(ip: str, url: str, title: str = 'Online Radio') -> None:
         f'<CurrentURIMetaData>{xml_escape(didl)}</CurrentURIMetaData>'
     )
     _soap(ip, '/MediaRenderer/AVTransport/Control',
-          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body, timeout=PLAY_TIMEOUT)
     _soap(ip, '/MediaRenderer/AVTransport/Control',
-          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>', timeout=PLAY_TIMEOUT)
 
 
 def needs_state(config) -> bool:
