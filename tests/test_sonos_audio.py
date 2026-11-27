@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
@@ -194,48 +195,78 @@ class SonosAudioTests(unittest.TestCase):
         with patch.object(mod, 'call_api'), \
                 patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': ''}), \
                 patch.object(mod, 'play_favorite', return_value={'title': 'Europa 2', 'uri': 'u', 'res_md': ''}) as pf:
-            spk, st = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-favorite', 'args': {'name': 'Europa 2', 'fallback_url': 'https://s/fb.mp3'}, 'button': 16}, ('192.168.188.59', 'Office'))
-        pf.assert_called_once_with('192.168.188.59', name='Europa 2', uri='', res_md='', fallback_url='https://s/fb.mp3')
+            spk, st = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-favorite', 'args': {'name': 'Europa 2'}, 'button': 16}, ('192.168.188.59', 'Office'))
+        pf.assert_called_once()
         self.assertEqual((spk, st['title'], st['state']), (('192.168.188.59', 'Office'), 'Europa 2', 'PLAYING'))
 
-        # Deprecated TuneIn (sid=333) must lose to Sonos Radio (sid=303), and HTTP 500 falls through cleanly.
-        mixed_favs = (
-            '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
-            'xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/">'
-            '<item><dc:title>Rtvs radio fm</dc:title>'
-            '<res>x-sonosapi-stream:s20225?sid=333&amp;flags=8232&amp;sn=3</res>'
-            '<r:resMD>&lt;DIDL&gt;old&lt;/DIDL&gt;</r:resMD>'
-            '<r:description>TuneIn (New) Station</r:description></item>'
-            '<item><dc:title>Radio_FM</dc:title>'
-            '<res>x-sonosapi-stream:tunein%3a200389?sid=303&amp;flags=8232&amp;sn=1</res>'
-            '<r:resMD>&lt;DIDL&gt;new&lt;/DIDL&gt;</r:resMD>'
-            '<r:description>Sonos Radio Station</r:description></item>'
-            '</DIDL-Lite>'
-        )
-        browse_mixed = ET.fromstring(f'<r><Result>{sonos_audio.xml_escape(mixed_favs)}</Result></r>')
-        with patch.object(sonos_audio, '_soap', side_effect=[browse_mixed, ET.Element('ok'), ET.Element('ok')]) as soap:
-            picked = sonos_audio.play_favorite('192.168.188.59', name='radio')
-        self.assertEqual(picked['title'], 'Radio_FM')
-        self.assertIn('sid=303', soap.call_args_list[1].args[4])
-
-        # If all matching candidates fail with HTTP 500, fall back to direct Icecast/MP3 stream.
-        with patch.object(sonos_audio, '_soap', side_effect=[
-            browse_mixed,
-            OSError('Sonos HTTP 500'),
-            OSError('Sonos HTTP 500'),
-            ET.Element('ok'),
-            ET.Element('ok'),
-        ]) as soap:
-            fb = sonos_audio.play_favorite('192.168.188.59', name='radio', fallback_url='https://icecast.stv.livebox.sk/fm_128.mp3')
-        self.assertEqual(fb['uri'], 'https://icecast.stv.livebox.sk/fm_128.mp3')
-        self.assertIn('x-rincon-mp3radio://icecast.stv.livebox.sk/fm_128.mp3', soap.call_args_list[3].args[4])
-
         with patch.object(mod, 'call_api'), \
-                patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': ''}), \
-                patch.object(mod, 'play_radio') as pr:
+                patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': '', 'is_spotify': False}), \
+                patch.object(mod, 'play_radio') as pr, \
+                patch.object(mod, 'write_mode') as wm:
             _, st2 = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-radio', 'args': {'url': 'https://s/a.mp3', 'title': 'FM'}, 'button': 13}, ('192.168.188.59', 'Office'))
         pr.assert_called_once_with('192.168.188.59', url='https://s/a.mp3', title='FM')
+        wm.assert_called_with('sonos')
         self.assertEqual(st2['title'], 'FM')
+
+    def test_spotify_select_play_pause_and_resume_fallback(self):
+        import importlib.util
+        import tempfile
+        spec = importlib.util.spec_from_file_location('sonos_plugin_main', ROOT / 'plugins' / 'sonos' / 'main.py')
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sess_path = Path(tmp) / 'sonos-spotify.local.json'
+            mode_path = Path(tmp) / 'sonos-mode.local.json'
+            with patch.object(mod, 'SPOTIFY_SESSION_PATH', sess_path), \
+                    patch.object(mod, 'SONOS_MODE_PATH', mode_path):
+                mod.save_spotify_session('x-sonos-vli:RINCON_1:2,spotify:abc', '<meta/>', 'x-sonos-spotify:spotify:track:123', '<tmeta/>', 'Track', 'Artist')
+                loaded = mod.load_spotify_session(sess_path)
+                self.assertEqual(loaded['track_uri'], 'x-sonos-spotify:spotify:track:123')
+
+                mod.write_mode('spotify', mode_path)
+                self.assertEqual(mod.read_mode(mode_path, now=time.time()), 'spotify')
+
+        # select-spotify pauses playing online radio, arms spotify mode, and notifies
+        with patch.object(mod, 'call_api') as api_mock, \
+                patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'PLAYING', 'title': 'Radio_FM', 'artist': 'Live radio', 'is_spotify': False}), \
+                patch.object(mod, 'write_mode') as wm, \
+                patch.object(mod, '_soap') as soap:
+            _, st = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'select-spotify', 'args': {}, 'button': 6}, ('192.168.188.59', 'Office'))
+        wm.assert_called_once_with('spotify')
+        self.assertEqual(soap.call_args.args[3], 'Pause')
+        self.assertEqual(st['mode'], 'spotify')
+        self.assertTrue(any('/v1/notify' in c.args[3] for c in api_mock.call_args_list))
+
+        # play-pause when spotify mode is armed resumes Spotify on Sonos and resets mode to sonos
+        with patch.object(mod, 'call_api'), \
+                patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'PAUSED_PLAYBACK', 'title': 'Radio_FM', 'artist': 'Live radio', 'is_spotify': False}), \
+                patch.object(mod, 'read_mode', return_value='spotify'), \
+                patch.object(mod, 'write_mode') as wm2, \
+                patch.object(mod, 'resume_spotify_on_sonos', return_value=(True, 'smtc')) as res:
+            _, st_play = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-pause', 'args': {}, 'button': 8}, ('192.168.188.59', 'Office'))
+        res.assert_called_once_with('192.168.188.59')
+        wm2.assert_called_with('sonos')
+        self.assertEqual((st_play['state'], st_play['mode']), ('PLAYING', 'sonos'))
+
+        # resume_spotify_on_sonos falls back from SMTC -> VLI -> saved Sonos track URI
+        with patch.object(mod, 'smtc_spotify', side_effect=[True, 'PLAYING', True]), \
+                patch.object(mod, 'read_status', return_value={'is_spotify': False, 'state': 'PAUSED_PLAYBACK'}), \
+                patch.object(mod.time, 'sleep'), \
+                patch.object(mod, 'load_spotify_session', return_value={'vli_uri': 'x-sonos-vli:1', 'vli_meta': '', 'track_uri': 'x-sonos-spotify:spotify:track:1', 'track_meta': '<m/>'}), \
+                patch.object(mod, '_soap', side_effect=[OSError('500'), ET.Element('ok'), ET.Element('ok')]) as soap:
+            ok, src = mod.resume_spotify_on_sonos('192.168.188.59', wait_seconds=0.1)
+        self.assertTrue(ok)
+        self.assertEqual(src, 'sonos-track')
+        self.assertIn('x-sonos-spotify:spotify:track:1', soap.call_args_list[1].args[4])
+
+        # play-spotify handles failure with warning notification and False feedback
+        with patch.object(mod, 'call_api') as api_mock, \
+                patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'PAUSED_PLAYBACK', 'title': '', 'artist': '', 'is_spotify': False}), \
+                patch.object(mod, 'resume_spotify_on_sonos', return_value=(False, 'Select Office in Spotify Connect once, then press Play')):
+            _, st_fail = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-spotify', 'args': {}, 'button': 6}, ('192.168.188.59', 'Office'))
+        self.assertIsNone(st_fail)
+        self.assertIn({'button': 6, 'ok': False}, [c.args[4] for c in api_mock.call_args_list if c.args[3] == '/v1/feedback'])
 
 
 if __name__ == '__main__':

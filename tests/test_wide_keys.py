@@ -111,6 +111,17 @@ class ContentTests(HostCase):
         self.assertEqual((tr_btn['label'], tr_btn['sub'], tr_btn['icon']),
                          ('Pause', 'Playing · Office', 'lc:e12e'))
 
+        daemon.pc._values.update({
+            'sonos:room': 'Office',
+            'sonos:title': 'Radio_FM',
+            'sonos_playing': False,
+            'sonos_mode': 'spotify',
+            'sonos_is_spotify': False,
+        })
+        by_id = {b['id']: b for b in daemon.current_buttons()}
+        self.assertEqual((by_id[1]['label'], by_id[1]['sub']), ('Spotify', 'Tap Play · Office'))
+        self.assertEqual((by_id[8]['label'], by_id[8]['sub'], by_id[8]['icon']), ('Play', 'Spotify · Office', 'lc:e13c'))
+
 
 class WidgetTests(HostCase):
     def test_every_widget_is_a_valid_live_kind(self):

@@ -5,6 +5,8 @@ can be controlled even when audio bypasses Windows Core Audio. Pure Python stdli
 """
 from __future__ import annotations
 
+import json
+from pathlib import Path
 import re
 import socket
 import time
@@ -24,6 +26,8 @@ HOST_PATTERN = re.compile(r'^[A-Za-z0-9.-]{1,64}$')
 MAX_LINE = 1100
 LIVE_KINDS = ('sonos_media', 'sonos_volume', 'sonos_transport')
 STREAM_SCHEMES = ('http://', 'https://', 'x-rincon-mp3radio://', 'aac://')
+SPOTIFY_MODE_PATH = Path(__file__).resolve().with_name('sonos-mode.local.json')
+SPOTIFY_MODE_TTL = 180.0
 EMPTY_STATE = {
     'sonos:room': '',
     'sonos:title': '',
@@ -36,6 +40,8 @@ EMPTY_STATE = {
     'sonos_position': 0.0,
     'sonos_duration': 0.0,
     'sonos_art': '',
+    'sonos_mode': 'sonos',
+    'sonos_is_spotify': False,
 }
 
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -382,6 +388,7 @@ def read_now_playing(ip: str, room: str = '') -> dict:
     volume, muted = read_volume(ip)
 
     state = (_first_tag(t_root, 'CurrentTransportState') or 'STOPPED').upper()
+    current_uri = _first_tag(m_root, 'CurrentURI') or ''
     position = parse_duration(_first_tag(p_root, 'RelTime') or '')
     duration = parse_duration(_first_tag(p_root, 'TrackDuration') or '')
     track_meta = parse_didl(_first_tag(p_root, 'TrackMetaData') or '')
@@ -404,6 +411,7 @@ def read_now_playing(ip: str, room: str = '') -> dict:
         artist = track_meta.get('artist') or ('Live radio' if title else '')
 
     album_art = _normalize_art(ip, track_meta.get('album_art') or media_meta.get('album_art') or '')
+    is_spotify = 'spotify' in current_uri.lower() or source.strip().lower() == 'spotify'
     return {
         'room': room,
         'ip': ip,
@@ -416,6 +424,7 @@ def read_now_playing(ip: str, room: str = '') -> dict:
         'album_art': album_art,
         'volume': volume,
         'muted': muted,
+        'is_spotify': is_spotify,
     }
 
 
@@ -466,64 +475,35 @@ def browse_favorites(ip: str, count: int = 50) -> list[dict]:
     return items
 
 
-def _favorite_priority(item: dict) -> tuple[int, int, int]:
-    uri = (item.get('uri') or '').lower()
-    desc = (item.get('description') or '').lower()
-    is_deprecated_tunein = 1 if ('sid=333' in uri or 'tunein (new)' in desc) else 0
-    is_sonos_radio = 0 if ('sid=303' in uri or 'sonos radio' in desc) else 1
-    missing_md = 0 if item.get('res_md') else 1
-    return (is_deprecated_tunein, is_sonos_radio, missing_md)
-
-
-def _favorite_candidates(favorites: list[dict], needle: str) -> list[dict]:
-    exact = sorted((f for f in favorites if f['title'].strip().casefold() == needle), key=_favorite_priority)
-    partial = sorted(
-        (f for f in favorites if needle in f['title'].casefold() and f['title'].strip().casefold() != needle),
-        key=_favorite_priority,
-    )
-    candidates: list[dict] = []
-    seen_uris: set[str] = set()
-    for item in exact + partial:
-        uri = item.get('uri') or ''
-        if uri and uri not in seen_uris:
-            seen_uris.add(uri)
-            candidates.append(item)
-    return candidates
-
-
-def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '', fallback_url: str = '') -> dict:
-    """Start playback of a Sonos Favorite by title match, preferring working sources and optional fallback stream."""
+def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '') -> dict:
+    """Start playback of a Sonos Favorite by title match or explicit URI/metadata."""
     ip = _ip_of(FADER_PREFIX + ip)
-    if uri:
-        candidates = [{'title': name or 'Sonos Favorite', 'uri': uri, 'res_md': res_md, 'album_art': ''}]
-    else:
+    matched = {'title': name, 'uri': uri, 'res_md': res_md, 'album_art': ''}
+    if not uri:
         needle = (name or '').strip().casefold()
         if not needle:
-            if fallback_url:
-                play_stream(ip, fallback_url, title=name or 'Online Radio')
-                return {'title': name or 'Online Radio', 'uri': fallback_url, 'res_md': '', 'album_art': ''}
             raise OSError('Sonos favorite name is empty')
-        candidates = _favorite_candidates(browse_favorites(ip), needle)
-
-    last_err: OSError | None = None
-    for candidate in candidates:
-        body = (
-            '<InstanceID>0</InstanceID>'
-            f'<CurrentURI>{xml_escape(candidate["uri"])}</CurrentURI>'
-            f'<CurrentURIMetaData>{xml_escape(candidate.get("res_md") or "")}</CurrentURIMetaData>'
-        )
-        try:
-            _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
-            _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
-            return candidate
-        except OSError as exc:
-            last_err = exc
-    if fallback_url:
-        play_stream(ip, fallback_url, title=name or 'Online Radio')
-        return {'title': name or 'Online Radio', 'uri': fallback_url, 'res_md': '', 'album_art': ''}
-    raise last_err or OSError(f'Sonos favorite not found: {name}')
+        favorites = browse_favorites(ip)
+        exact = [f for f in favorites if f['title'].strip().casefold() == needle]
+        if exact:
+            exact.sort(key=lambda f: not f['res_md'])
+            matched = exact[0]
+        else:
+            partial = [f for f in favorites if needle in f['title'].casefold()]
+            if not partial:
+                raise OSError(f'Sonos favorite not found: {name}')
+            partial.sort(key=lambda f: not f['res_md'])
+            matched = partial[0]
+    body = (
+        '<InstanceID>0</InstanceID>'
+        f'<CurrentURI>{xml_escape(matched["uri"])}</CurrentURI>'
+        f'<CurrentURIMetaData>{xml_escape(matched.get("res_md") or "")}</CurrentURIMetaData>'
+    )
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+    return matched
 
 
 def play_stream(ip: str, url: str, title: str = 'Online Radio') -> None:
@@ -589,6 +569,20 @@ def needs_state(config) -> bool:
     return used
 
 
+def read_mode(path: Path | None = None, now: float | None = None) -> str:
+    """Read armed Sonos input mode ('spotify' when waiting to switch from radio, else 'sonos')."""
+    target = SPOTIFY_MODE_PATH if path is None else path
+    try:
+        data = json.loads(target.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return 'sonos'
+    if not isinstance(data, dict) or data.get('mode') != 'spotify':
+        return 'sonos'
+    updated = float(data.get('updated') or 0.0)
+    current = time.time() if now is None else now
+    return 'spotify' if 0 <= current - updated < SPOTIFY_MODE_TTL else 'sonos'
+
+
 def poll(config) -> dict:
     """Poll Sonos coordinator playback/volume metadata when enabled and referenced by the config."""
     if not needs_state(config):
@@ -615,4 +609,6 @@ def poll(config) -> dict:
         'sonos_position': info['position'],
         'sonos_duration': info['duration'],
         'sonos_art': info['album_art'],
+        'sonos_mode': read_mode(),
+        'sonos_is_spotify': bool(info.get('is_spotify')),
     }

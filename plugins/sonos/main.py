@@ -1,14 +1,16 @@
 """Tessera plugin for Sonos and IKEA SYMFONISK speakers over local UPnP/SOAP.
 
 Publishes $(var:sonos.room), $(var:sonos.volume), $(var:sonos.muted), $(var:sonos.state),
-$(var:sonos.title) and $(var:sonos.artist), and handles commands: volume-up, volume-down,
-set-volume, mute, play-pause, next, previous, play-favorite and play-radio.
-Only the Python standard library is used.
+$(var:sonos.title), $(var:sonos.artist) and $(var:sonos.mode), and handles commands:
+volume-up, volume-down, set-volume, mute, play-pause, next, previous, play-favorite,
+play-radio, select-spotify and play-spotify. Only the Python standard library is used
+(with optional WinRT media controls on Windows).
 """
 from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import re
 import socket
 import sys
@@ -24,6 +26,10 @@ SONOS_PORT = 1400
 TIMEOUT = 1.8
 HOST_PATTERN = re.compile(r'^[A-Za-z0-9.-]{1,64}$')
 STREAM_SCHEMES = ('http://', 'https://', 'x-rincon-mp3radio://', 'aac://')
+HOST_DIR = Path(__file__).resolve().parents[2] / 'host'
+SPOTIFY_SESSION_PATH = HOST_DIR / 'sonos-spotify.local.json'
+SONOS_MODE_PATH = HOST_DIR / 'sonos-mode.local.json'
+SPOTIFY_MODE_TTL = 180.0
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -112,6 +118,74 @@ def _parse_duration(text: str) -> float:
     return total if total > 0 else 0.0
 
 
+def is_spotify_uri(uri: str, media_meta: str = '') -> bool:
+    return 'spotify' in (uri or '').lower() or '<dc:title>spotify</dc:title>' in (media_meta or '').lower()
+
+
+def _extract_track_uri(track_meta_xml: str) -> str:
+    text = (track_meta_xml or '').strip()
+    if not text or text.upper() == 'NOT_IMPLEMENTED':
+        return ''
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return ''
+    for elem in root.iter():
+        if _local_tag(elem.tag) == 'res' and elem.text:
+            return elem.text.strip()
+    return ''
+
+
+def _write_json(path: Path, data: dict) -> None:
+    try:
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def save_spotify_session(current_uri: str, current_meta: str, track_uri: str, track_meta: str,
+                         title: str = '', artist: str = '', path: Path | None = None) -> None:
+    if not current_uri:
+        return
+    _write_json(SPOTIFY_SESSION_PATH if path is None else path, {
+        'vli_uri': current_uri,
+        'vli_meta': current_meta,
+        'track_uri': track_uri,
+        'track_meta': track_meta,
+        'title': title,
+        'artist': artist,
+        'updated': time.time(),
+    })
+
+
+def load_spotify_session(path: Path | None = None) -> dict:
+    target = SPOTIFY_SESSION_PATH if path is None else path
+    try:
+        data = json.loads(target.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_mode(mode: str, path: Path | None = None) -> None:
+    _write_json(SONOS_MODE_PATH if path is None else path, {'mode': mode, 'updated': time.time()})
+
+
+def read_mode(path: Path | None = None, now: float | None = None) -> str:
+    target = SONOS_MODE_PATH if path is None else path
+    try:
+        data = json.loads(target.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return 'sonos'
+    if not isinstance(data, dict) or data.get('mode') != 'spotify':
+        return 'sonos'
+    updated = float(data.get('updated') or 0.0)
+    current = time.time() if now is None else now
+    return 'spotify' if 0 <= current - updated < SPOTIFY_MODE_TTL else 'sonos'
+
+
 def discover_coordinator(preferred: str = '') -> tuple[str, str] | None:
     """Return (coordinator_ip, room_name) or None."""
     preferred = preferred.strip()
@@ -190,7 +264,8 @@ def read_status(ip: str) -> dict:
     volume = max(0, min(100, int(_first_tag(v_root, 'CurrentVolume') or 0)))
     muted = (_first_tag(m_root, 'CurrentMute') or '0') in ('1', 'true', 'True')
     state = (_first_tag(t_root, 'CurrentTransportState') or 'STOPPED').upper()
-    title = artist = ''
+    title = artist = current_uri = ''
+    is_spotify = False
     try:
         p_root = _soap(ip, '/MediaRenderer/AVTransport/Control',
                        'urn:schemas-upnp-org:service:AVTransport:1',
@@ -198,9 +273,12 @@ def read_status(ip: str) -> dict:
         m_info = _soap(ip, '/MediaRenderer/AVTransport/Control',
                        'urn:schemas-upnp-org:service:AVTransport:1',
                        'GetMediaInfo', '<InstanceID>0</InstanceID>')
+        current_uri = _first_tag(m_info, 'CurrentURI') or ''
+        raw_media_meta = _first_tag(m_info, 'CurrentURIMetaData') or ''
+        raw_track_meta = _first_tag(p_root, 'TrackMetaData') or ''
         duration = _parse_duration(_first_tag(p_root, 'TrackDuration') or '')
-        track_meta = _parse_didl(_first_tag(p_root, 'TrackMetaData') or '')
-        media_meta = _parse_didl(_first_tag(m_info, 'CurrentURIMetaData') or '')
+        track_meta = _parse_didl(raw_track_meta)
+        media_meta = _parse_didl(raw_media_meta)
         source = media_meta.get('title', '')
         stream = _clean_stream_content(track_meta.get('stream_content', ''))
         if duration > 0:
@@ -216,9 +294,13 @@ def read_status(ip: str) -> dict:
         else:
             title = source or track_meta.get('title') or ''
             artist = track_meta.get('artist') or ('Live radio' if title else '')
+        is_spotify = is_spotify_uri(current_uri, raw_media_meta)
+        if is_spotify and current_uri:
+            save_spotify_session(current_uri, raw_media_meta, _extract_track_uri(raw_track_meta), raw_track_meta, title, artist)
     except (OSError, urllib.error.URLError, ET.ParseError):
         pass
-    return {'volume': volume, 'muted': muted, 'state': state, 'title': title, 'artist': artist}
+    return {'volume': volume, 'muted': muted, 'state': state, 'title': title, 'artist': artist,
+            'current_uri': current_uri, 'is_spotify': is_spotify}
 
 
 def set_volume(ip: str, level: int) -> None:
@@ -264,7 +346,7 @@ def browse_favorites(ip: str, count: int = 50) -> list[dict]:
     for item in didl:
         if _local_tag(item.tag) != 'item':
             continue
-        title = uri = res_md = description = ''
+        title = uri = res_md = ''
         for child in item:
             tag = _local_tag(child.tag)
             text = (child.text or '').strip()
@@ -274,69 +356,38 @@ def browse_favorites(ip: str, count: int = 50) -> list[dict]:
                 uri = text
             elif tag == 'resMD' and not res_md:
                 res_md = text
-            elif tag == 'description' and not description:
-                description = text
         if uri:
-            items.append({'title': title, 'uri': uri, 'res_md': res_md, 'description': description})
+            items.append({'title': title, 'uri': uri, 'res_md': res_md})
     return items
 
 
-def _favorite_priority(item: dict) -> tuple[int, int, int]:
-    uri = (item.get('uri') or '').lower()
-    desc = (item.get('description') or '').lower()
-    is_deprecated_tunein = 1 if ('sid=333' in uri or 'tunein (new)' in desc) else 0
-    is_sonos_radio = 0 if ('sid=303' in uri or 'sonos radio' in desc) else 1
-    missing_md = 0 if item.get('res_md') else 1
-    return (is_deprecated_tunein, is_sonos_radio, missing_md)
-
-
-def _favorite_candidates(favorites: list[dict], needle: str) -> list[dict]:
-    exact = sorted((f for f in favorites if f['title'].strip().casefold() == needle), key=_favorite_priority)
-    partial = sorted(
-        (f for f in favorites if needle in f['title'].casefold() and f['title'].strip().casefold() != needle),
-        key=_favorite_priority,
-    )
-    candidates = []
-    seen_uris = set()
-    for item in exact + partial:
-        uri = item.get('uri') or ''
-        if uri and uri not in seen_uris:
-            seen_uris.add(uri)
-            candidates.append(item)
-    return candidates
-
-
-def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '', fallback_url: str = '') -> dict:
-    if uri:
-        candidates = [{'title': name or 'Sonos Favorite', 'uri': uri, 'res_md': res_md}]
-    else:
+def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '') -> dict:
+    matched = {'title': name, 'uri': uri, 'res_md': res_md}
+    if not uri:
         needle = (name or '').strip().casefold()
         if not needle:
-            if fallback_url:
-                play_radio(ip, fallback_url, title=name or 'Online Radio')
-                return {'title': name or 'Online Radio', 'uri': fallback_url, 'res_md': ''}
             raise ValueError('play-favorite requires name or uri')
-        candidates = _favorite_candidates(browse_favorites(ip), needle)
-
-    last_err: Exception | None = None
-    for candidate in candidates:
-        body = (
-            '<InstanceID>0</InstanceID>'
-            f'<CurrentURI>{xml_escape(candidate["uri"])}</CurrentURI>'
-            f'<CurrentURIMetaData>{xml_escape(candidate.get("res_md") or "")}</CurrentURIMetaData>'
-        )
-        try:
-            _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
-            _soap(ip, '/MediaRenderer/AVTransport/Control',
-                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
-            return candidate
-        except (OSError, urllib.error.URLError) as exc:
-            last_err = exc
-    if fallback_url:
-        play_radio(ip, fallback_url, title=name or 'Online Radio')
-        return {'title': name or 'Online Radio', 'uri': fallback_url, 'res_md': ''}
-    raise last_err or OSError(f'Sonos favorite not found: {name}')
+        favorites = browse_favorites(ip)
+        exact = [f for f in favorites if f['title'].strip().casefold() == needle]
+        if exact:
+            exact.sort(key=lambda f: not f['res_md'])
+            matched = exact[0]
+        else:
+            partial = [f for f in favorites if needle in f['title'].casefold()]
+            if not partial:
+                raise OSError(f'Sonos favorite not found: {name}')
+            partial.sort(key=lambda f: not f['res_md'])
+            matched = partial[0]
+    body = (
+        '<InstanceID>0</InstanceID>'
+        f'<CurrentURI>{xml_escape(matched["uri"])}</CurrentURI>'
+        f'<CurrentURIMetaData>{xml_escape(matched.get("res_md") or "")}</CurrentURIMetaData>'
+    )
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+    _soap(ip, '/MediaRenderer/AVTransport/Control',
+          'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+    return matched
 
 
 def play_radio(ip: str, url: str, title: str = 'Online Radio') -> None:
@@ -369,6 +420,70 @@ def play_radio(ip: str, url: str, title: str = 'Online Radio') -> None:
           'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
     _soap(ip, '/MediaRenderer/AVTransport/Control',
           'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+
+
+def smtc_spotify(action: str):
+    """Control or query the Windows Spotify SMTC session when available."""
+    try:
+        import asyncio
+        from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as Manager
+    except ImportError:
+        return '' if action == 'status' else False
+
+    async def _run():
+        mgr = await Manager.request_async()
+        session = next(
+            (s for s in mgr.get_sessions() if 'spotify' in (s.source_app_user_model_id or '').lower()),
+            None,
+        )
+        if session is None:
+            return '' if action == 'status' else False
+        if action == 'status':
+            st = int(session.get_playback_info().playback_status)
+            return {4: 'PLAYING', 5: 'PAUSED', 3: 'STOPPED'}.get(st, '')
+        if action == 'play':
+            return bool(await session.try_play_async())
+        if action == 'pause':
+            return bool(await session.try_pause_async())
+        return False
+
+    try:
+        return asyncio.run(_run())
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return '' if action == 'status' else False
+
+
+def resume_spotify_on_sonos(ip: str, wait_seconds: float = 1.8) -> tuple[bool, str]:
+    """Switch Sonos back to Spotify playback via SMTC Connect or saved Sonos session URIs."""
+    if smtc_spotify('play'):
+        deadline = time.monotonic() + wait_seconds
+        while time.monotonic() < deadline:
+            try:
+                st = read_status(ip)
+                if st.get('is_spotify') and st.get('state') in ('PLAYING', 'TRANSITIONING'):
+                    return True, 'smtc'
+            except (OSError, urllib.error.URLError, ET.ParseError):
+                pass
+            time.sleep(0.35)
+        if smtc_spotify('status') == 'PLAYING':
+            smtc_spotify('pause')
+
+    saved = load_spotify_session()
+    for uri_key, meta_key, source_name in (('vli_uri', 'vli_meta', 'sonos-vli'), ('track_uri', 'track_meta', 'sonos-track')):
+        uri = str(saved.get(uri_key) or '').strip()
+        meta = str(saved.get(meta_key) or '')
+        if not uri:
+            continue
+        body = f'<InstanceID>0</InstanceID><CurrentURI>{xml_escape(uri)}</CurrentURI><CurrentURIMetaData>{xml_escape(meta)}</CurrentURIMetaData>'
+        try:
+            _soap(ip, '/MediaRenderer/AVTransport/Control',
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'SetAVTransportURI', body)
+            _soap(ip, '/MediaRenderer/AVTransport/Control',
+                  'urn:schemas-upnp-org:service:AVTransport:1', 'Play', '<InstanceID>0</InstanceID><Speed>1</Speed>')
+            return True, source_name
+        except (OSError, urllib.error.URLError):
+            continue
+    return False, 'Select Office in Spotify Connect once, then press Play'
 
 
 def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: dict,
@@ -408,16 +523,50 @@ def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: 
             set_mute(ip, target_mute)
             status['muted'] = target_mute
         elif command == 'play-pause':
+            if read_mode() == 'spotify' and not status.get('is_spotify'):
+                ok, detail = resume_spotify_on_sonos(ip)
+                if ok:
+                    write_mode('sonos')
+                    status['state'] = 'PLAYING'
+                    status['mode'] = 'sonos'
+                    feedback(True)
+                    return speaker, status
+                feedback(False)
+                call_api(api, token, 'POST', '/v1/notify', {'text': detail[:100], 'level': 'warn'})
+                return speaker, None
             action = 'Pause' if status['state'] in ('PLAYING', 'TRANSITIONING') else 'Play'
             extra = '<Speed>1</Speed>' if action == 'Play' else ''
             _soap(ip, '/MediaRenderer/AVTransport/Control',
                   'urn:schemas-upnp-org:service:AVTransport:1', action, f'<InstanceID>0</InstanceID>{extra}')
             status['state'] = 'PAUSED_PLAYBACK' if action == 'Pause' else 'PLAYING'
+            if action == 'Play':
+                write_mode('sonos')
+                status['mode'] = 'sonos'
+        elif command == 'select-spotify':
+            write_mode('spotify')
+            if not status.get('is_spotify') and status['state'] in ('PLAYING', 'TRANSITIONING'):
+                _soap(ip, '/MediaRenderer/AVTransport/Control',
+                      'urn:schemas-upnp-org:service:AVTransport:1', 'Pause', '<InstanceID>0</InstanceID>')
+                status['state'] = 'PAUSED_PLAYBACK'
+            status['mode'] = 'spotify'
+            call_api(api, token, 'POST', '/v1/notify', {'text': 'Spotify ready - tap Play', 'level': 'ok', 'seconds': 3})
+        elif command == 'play-spotify':
+            ok, detail = resume_spotify_on_sonos(ip)
+            if ok:
+                write_mode('sonos')
+                status['state'] = 'PLAYING'
+                status['mode'] = 'sonos'
+                feedback(True)
+                return speaker, status
+            feedback(False)
+            call_api(api, token, 'POST', '/v1/notify', {'text': detail[:100], 'level': 'warn'})
+            return speaker, None
         elif command in ('next', 'previous'):
             action = 'Next' if command == 'next' else 'Previous'
             _soap(ip, '/MediaRenderer/AVTransport/Control',
                   'urn:schemas-upnp-org:service:AVTransport:1', action, '<InstanceID>0</InstanceID>')
         elif command == 'play-favorite':
+            write_mode('sonos')
             matched = play_favorite(
                 ip,
                 name=str(args.get('name') or ''),
@@ -428,12 +577,15 @@ def handle_command(api: str, token: str, plugin_id: str, settings: dict, event: 
             status['state'] = 'PLAYING'
             status['title'] = matched.get('title') or str(args.get('name') or '')
             status['artist'] = 'Live radio'
+            status['mode'] = 'sonos'
         elif command == 'play-radio':
+            write_mode('sonos')
             title = str(args.get('title') or 'Online Radio')
             play_radio(ip, url=str(args.get('url') or ''), title=title)
             status['state'] = 'PLAYING'
             status['title'] = title
             status['artist'] = 'Live radio'
+            status['mode'] = 'sonos'
         else:
             feedback(False)
             call_api(api, token, 'POST', '/v1/notify', {'text': f'Unknown {plugin_id} command: {command}'[:100], 'level': 'warn'})
@@ -467,6 +619,7 @@ def main() -> int:
             f'{plugin_id}.state': status['state'],
             f'{plugin_id}.title': str(status.get('title') or '')[:60],
             f'{plugin_id}.artist': str(status.get('artist') or '')[:60],
+            f'{plugin_id}.mode': str(status.get('mode') or read_mode()),
         }
         if payload != last_sent:
             call_api(api, token, 'POST', '/v1/vars', {'set': payload})

@@ -440,6 +440,8 @@ class Daemon(DisplayMixin, BackgroundMixin, PressMixin):
         if live == 'sonos_media':
             s = self.pc.snapshot()
             room = s.get('sonos:room') or 'Sonos'
+            if s.get('sonos_mode') == 'spotify' and not s.get('sonos_is_spotify') and not s.get('sonos_playing'):
+                return {'label': 'Spotify', 'sub': f'Tap Play · {room}'[:40]}
             title = s.get('sonos:title') or 'Nothing playing'
             artist = s.get('sonos:artist') or s.get('sonos:source') or f'{room} · ready'
             sub = f'{artist} · {room}' if room and room.lower() not in artist.lower() else artist
@@ -465,6 +467,8 @@ class Daemon(DisplayMixin, BackgroundMixin, PressMixin):
             s = self.pc.snapshot()
             playing = bool(s.get('sonos_playing'))
             room = s.get('sonos:room') or 'Sonos'
+            if s.get('sonos_mode') == 'spotify' and not s.get('sonos_is_spotify'):
+                return {'label': 'Play', 'sub': f'Spotify · {room}'[:40], 'icon': 'lc:e13c'}
             return {'label': 'Pause' if playing else 'Play',
                     'sub': f'Playing · {room}' if playing else f'Paused · {room}',
                     'icon': 'lc:e12e' if playing else 'lc:e13c'}
