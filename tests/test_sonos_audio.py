@@ -203,8 +203,8 @@ class SonosAudioTests(unittest.TestCase):
                 patch.object(mod, 'read_status', return_value={'volume': 15, 'muted': False, 'state': 'STOPPED', 'title': '', 'artist': '', 'is_spotify': False}), \
                 patch.object(mod, 'play_radio') as pr, \
                 patch.object(mod, 'write_mode') as wm:
-            _, st2 = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-radio', 'args': {'url': 'https://s/a.mp3', 'title': 'FM'}, 'button': 13}, ('192.168.188.59', 'Office'))
-        pr.assert_called_once_with('192.168.188.59', url='https://s/a.mp3', title='FM')
+            _, st2 = mod.handle_command('http://x', 'tok', 'sonos', {}, {'command': 'play-radio', 'args': {'url': 'https://s/a.mp3', 'title': 'FM', 'art_url': 'https://cdn.example/fm.png'}, 'button': 13}, ('192.168.188.59', 'Office'))
+        pr.assert_called_once_with('192.168.188.59', url='https://s/a.mp3', title='FM', art_url='https://cdn.example/fm.png')
         wm.assert_called_with('sonos')
         self.assertEqual(st2['title'], 'FM')
 
@@ -325,9 +325,15 @@ class SonosAudioTests(unittest.TestCase):
         self.assertGreaterEqual(soap.call_args_list[2].kwargs.get('timeout', 0), 8.0)
 
         with patch.object(sonos_audio, '_soap', side_effect=[ET.Element('ok'), ET.Element('ok')]) as h_soap:
-            sonos_audio.play_stream('192.168.188.59', 'https://icecast.stv.livebox.sk/fm_128.mp3', 'Radio_FM')
+            sonos_audio.play_stream('192.168.188.59', 'http://icecast.stv.livebox.sk/fm_128.mp3', 'Radio_FM', art_url='https://cdn.example/fm.png')
         self.assertGreaterEqual(h_soap.call_args_list[0].kwargs.get('timeout', 0), 8.0)
         self.assertGreaterEqual(h_soap.call_args_list[1].kwargs.get('timeout', 0), 8.0)
+        self.assertIn('albumArtURI&gt;https://cdn.example/fm.png&lt;/upnp:albumArtURI', h_soap.call_args_list[0].args[4])
+
+        with patch.object(mod, '_soap', side_effect=[ET.Element('ok'), ET.Element('ok')]) as p_soap:
+            mod.play_radio('192.168.188.59', 'http://rozhlas.stream/vltava_mp3_128.mp3', 'CRo 3 Vltava', art_url='https://cdn.example/vltava.png')
+        self.assertIn('x-rincon-mp3radio://rozhlas.stream/vltava_mp3_128.mp3', p_soap.call_args_list[0].args[4])
+        self.assertIn('https://cdn.example/vltava.png', p_soap.call_args_list[0].args[4])
 
         # Switching from Spotify Connect to radio detaches Spotify cleanly first and keeps speaker on timeout
         with patch.object(mod, 'call_api'), \

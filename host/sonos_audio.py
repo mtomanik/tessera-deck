@@ -536,7 +536,7 @@ def play_favorite(ip: str, name: str = '', uri: str = '', res_md: str = '', fall
     raise last_err or OSError(f'Sonos favorite not found: {name}')
 
 
-def play_stream(ip: str, url: str, title: str = 'Online Radio') -> None:
+def play_stream(ip: str, url: str, title: str = 'Online Radio', art_url: str = '') -> None:
     """Start playback of a direct online radio stream URL on Sonos."""
     ip = _ip_of(FADER_PREFIX + ip)
     raw_url = (url or '').strip()
@@ -548,6 +548,8 @@ def play_stream(ip: str, url: str, title: str = 'Online Radio') -> None:
     elif raw_url.lower().startswith('http://'):
         sonos_uri = 'x-rincon-mp3radio://' + raw_url[7:]
     safe_title = xml_escape((title or 'Online Radio').strip() or 'Online Radio')
+    art = (art_url or '').strip()
+    art_xml = f'<upnp:albumArtURI>{xml_escape(art)}</upnp:albumArtURI>' if art.startswith(('http://', 'https://')) else ''
     didl = (
         '<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" '
         'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" '
@@ -555,6 +557,7 @@ def play_stream(ip: str, url: str, title: str = 'Online Radio') -> None:
         'xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">'
         '<item id="R:0/0/0" parentID="R:0/0" restricted="true">'
         f'<dc:title>{safe_title}</dc:title>'
+        f'{art_xml}'
         '<upnp:class>object.item.audioItem.audioBroadcast</upnp:class>'
         '<desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc>'
         '</item></DIDL-Lite>'
